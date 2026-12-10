@@ -389,7 +389,8 @@ private fun TagTile(
         // A Karoo is ~256×427 dp: tiles are ~112 dp wide and the 5-row pickers
         // make them short. Shrink the label (and the corner count) rather than
         // clip it or break a word like RESUPPLY mid-word.
-        val compact = maxHeight < COMPACT_TILE_HEIGHT || maxWidth < COMPACT_TILE_WIDTH
+        val shortTile = maxHeight < COMPACT_TILE_HEIGHT
+        val compact = shortTile || maxWidth < COMPACT_TILE_WIDTH
         val labelStyle =
             if (compact) {
                 ScoutType.tileLabel.copy(fontSize = 16.sp, lineHeight = 18.sp)
@@ -417,7 +418,7 @@ private fun TagTile(
                 style = labelStyle,
                 color = content,
                 textAlign = TextAlign.Center,
-                maxLines = if (compact) 1 else 2,
+                maxLines = if (shortTile) 1 else 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -481,6 +482,19 @@ private fun TaggingSurfacePickerPreview() {
     ScoutKarooTheme {
         TaggingScreen(
             previewModel(UiMode.SURFACE, openSurface = true),
+            onTileTap = {},
+            onEndOpenSurface = {},
+            onDismissMessage = {},
+        )
+    }
+}
+
+@KarooPreview
+@Composable
+private fun TaggingSceneryPickerPreview() {
+    ScoutKarooTheme {
+        TaggingScreen(
+            previewModel(UiMode.SCENERY),
             onTileTap = {},
             onEndOpenSurface = {},
             onDismissMessage = {},
