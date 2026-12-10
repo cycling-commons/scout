@@ -26,8 +26,10 @@ Android/help/help.json
 Android/help/legal.json
 
 # Atlas instance URL for this build (see Android/.env.example)
-Android/.env.dev.local
-iPhone/.env.dev.local
+Android/.env.dev.local*
+Android/.env.staging.local*
+iPhone/.env.dev.local*
+iPhone/.env.staging.local*
 
 # Instance-specific in-app help (iPhone)
 iPhone/help/help.json
