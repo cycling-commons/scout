@@ -34,11 +34,17 @@ class AppPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_INTRO_SEEN, false)
         set(value) = prefs.edit { putBoolean(KEY_INTRO_SEEN, value) }
 
+    /** Also save a copy of photos taken with Scout's camera to the phone's Pictures/Scout gallery. */
+    var savePhotosToGallery: Boolean
+        get() = prefs.getBoolean(KEY_SAVE_PHOTOS_TO_GALLERY, true)
+        set(value) = prefs.edit { putBoolean(KEY_SAVE_PHOTOS_TO_GALLERY, value) }
+
     private companion object {
         const val PREFS = "scout_app"
         const val KEY_IMPERIAL = "imperial"
         const val KEY_KEEP_SCREEN = "keep_screen_on"
         const val KEY_THEME = "theme_mode"
         const val KEY_INTRO_SEEN = "intro_seen"
+        const val KEY_SAVE_PHOTOS_TO_GALLERY = "save_photos_to_gallery"
     }
 }

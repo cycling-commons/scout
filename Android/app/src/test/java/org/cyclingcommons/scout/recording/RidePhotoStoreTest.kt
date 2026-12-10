@@ -68,10 +68,12 @@ class RidePhotoStoreTest {
             lat = null,
             lon = null,
             accuracyM = null,
-            caption = "x".repeat(250),
+            caption = "x".repeat(600),
         )
         assertEquals(200, RidePhotoStore.CAPTION_MAX)
-        assertEquals(200, photo.caption.length)
+        assertEquals(300, RidePhotoStore.NOTE_MAX)
+        assertEquals(300, photo.note.length)
+        assertEquals(200, RideZipPackager.bundleNote(photo).length)
     }
 
     @Test
@@ -117,6 +119,7 @@ class RidePhotoStoreTest {
                 setOf(
                     "ride.fit",
                     "scout.json",
+                    "photos.json",
                     "photos/20260912T144633Z-1.jpg",
                 ),
                 names,
@@ -192,5 +195,143 @@ class RidePhotoStoreTest {
         assertEquals(1, RideImagePrep.sampleSize(1024, 768, 2048))
         assertEquals(2, RideImagePrep.sampleSize(4096, 3072, 2048))
         assertEquals(4, RideImagePrep.sampleSize(8192, 6144, 2048))
+        assertFalse(RideImagePrep.isValidGpsCoord(0.0, 0.0))
+        assertTrue(RideImagePrep.isValidGpsCoord(50.8467, 4.3525))
+    }
+
+    @Test
+    fun bearingTitleNoteAndEditingPersist() {
+        val dir = tmp.newFolder("standalone-photos")
+        val saved = RidePhotoStore.addPreparedJpegToDir(
+            dir = dir,
+            jpegBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte()),
+            capturedAtMs = 1_726_680_000_000L,
+            lat = 52.1,
+            lon = 4.3,
+            accuracyM = 3.5,
+            bearingDeg = 405.5,
+            title = "  Bridge detour  ",
+            note = "  Use north ramp  ",
+        )
+        assertEquals(45.5, saved.bearingDeg!!, 1e-6)
+        assertEquals("Bridge detour", saved.title)
+        assertEquals("Use north ramp", saved.note)
+
+        val reloaded = RidePhotoStore.listInDir(dir)
+        assertEquals(1, reloaded.size)
+        assertEquals(45.5, reloaded[0].bearingDeg!!, 1e-6)
+        assertEquals("Bridge detour", reloaded[0].title)
+        assertEquals("Use north ramp", reloaded[0].note)
+
+        val edited = RidePhotoStore.updateMetaInDir(
+            dir = dir,
+            photoId = saved.id,
+            title = "t".repeat(150),
+            note = "n".repeat(600),
+        )
+        assertEquals(RidePhotoStore.TITLE_MAX, edited!!.title.length)
+        assertEquals(RidePhotoStore.NOTE_MAX, edited.note.length)
+
+        assertTrue(RidePhotoStore.deletePhotoInDir(dir, saved.id))
+        assertEquals(0, RidePhotoStore.countInDir(dir))
+    }
+
+    @Test
+    fun legacyCaptionManifestParsesIntoNote() {
+        val dir = tmp.newFolder("legacy-photos")
+        File(dir, "p_001.jpg").writeBytes(byteArrayOf(1))
+        val legacyJson = """{"photos":[{"id":"p_001","file":"p_001.jpg","capturedAtMs":1000,"caption":"old note"}]}"""
+        val parsed = RidePhotoStore.parseManifest(legacyJson, dir)
+        assertEquals(1, parsed.size)
+        assertEquals("", parsed[0].title)
+        assertEquals("old note", parsed[0].note)
+        assertEquals("old note", parsed[0].caption)
+        assertEquals(null, parsed[0].bearingDeg)
+    }
+
+    @Test
+    fun bundleNoteCombinesTitleAndNote() {
+        val fit = tmp.newFile("scout-title-note.fit")
+        fit.writeText("FIT")
+        val atMs = Instant.parse("2026-09-12T14:46:33Z").toEpochMilli()
+        RidePhotoStore.addPreparedJpeg(
+            fitFile = fit,
+            jpegBytes = byteArrayOf(1, 2, 3),
+            capturedAtMs = atMs,
+            lat = 52.0,
+            lon = 4.0,
+            accuracyM = 4.0,
+            bearingDeg = 180.0,
+            title = "Cobbles",
+            note = "Starts after the bridge",
+        )
+        val zipFile = File(tmp.root, "title-note.zip")
+        RideZipPackager.pack(fit, zipFile)
+        ZipFile(zipFile).use { zip ->
+            val json = JSONObject(
+                zip.getInputStream(zip.getEntry("scout.json")).use {
+                    it.readBytes().toString(Charsets.UTF_8)
+                },
+            )
+            assertEquals("Cobbles — Starts after the bridge", json.getJSONArray("tags").getJSONObject(0).getString("note"))
+        }
+    }
+
+    @Test
+    fun packPhotosExportsManifestWithBearingTitleAndNote() {
+        val dir = tmp.newFolder("export-photos")
+        val photo = RidePhotoStore.addPreparedJpegToDir(
+            dir = dir,
+            jpegBytes = byteArrayOf(7, 8, 9),
+            capturedAtMs = Instant.parse("2026-09-12T14:46:33Z").toEpochMilli(),
+            lat = 52.0016,
+            lon = 4.0024,
+            accuracyM = 4.5,
+            bearingDeg = 142.0,
+            title = "Roadworks",
+            note = "Cycle path closed",
+        )
+        val zipFile = File(tmp.root, "standalone-export.zip")
+        RideZipPackager.packPhotos(listOf(photo), zipFile)
+        ZipFile(zipFile).use { zip ->
+            val names = zip.entries().toList().map { it.name }.toSet()
+            assertEquals(setOf("photos.json", "photos/p_001.jpg"), names)
+            val manifest = zip.getInputStream(zip.getEntry("photos.json")).use {
+                it.readBytes().toString(Charsets.UTF_8)
+            }
+            val item = JSONObject(manifest).getJSONArray("photos").getJSONObject(0)
+            assertEquals(142.0, item.getDouble("bearingDeg"), 1e-6)
+            assertEquals("Roadworks", item.getString("title"))
+            assertEquals("Cycle path closed", item.getString("note"))
+        }
+    }
+
+    @Test
+    fun prepareJpegForStorageKeepsOriginalJpegBytesVerbatim() {
+        val original = byteArrayOf(
+            0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE1.toByte(),
+            0x00, 0x0A, 'E'.code.toByte(), 'x'.code.toByte(), 'i'.code.toByte(), 'f'.code.toByte(),
+            0x00, 0x00, 0xFF.toByte(), 0xD9.toByte(),
+        )
+        val file = tmp.newFile("orig.jpg")
+        file.writeBytes(original)
+
+        assertTrue(RideImagePrep.isJpegFile(file))
+        val out = RideImagePrep.prepareJpegForStorage(file)
+        assertEquals(original.toList(), out.toList())
+    }
+
+    @Test
+    fun exifDmsAndDateTimeHelpersRoundTrip() {
+        assertEquals("52/1,5/1,265200/10000", RideImagePrep.formatExifDms(52.0907))
+        val ms = Instant.parse("2026-09-12T14:46:33Z").toEpochMilli()
+        val (dt, offset) = RideImagePrep.formatExifDateTime(ms, java.time.ZoneOffset.UTC)
+        assertEquals("2026:09:12 14:46:33", dt)
+        assertEquals("+00:00", offset)
+        assertEquals(ms, RideImagePrep.parseExifDateTimeMs(dt, offset))
+        assertEquals(
+            Instant.parse("2026-09-12T12:46:33Z").toEpochMilli(),
+            RideImagePrep.parseExifDateTimeMs("2026:09:12 14:46:33", "+02:00"),
+        )
     }
 }

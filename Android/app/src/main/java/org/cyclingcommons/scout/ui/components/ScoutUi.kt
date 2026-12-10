@@ -38,6 +38,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -104,9 +105,11 @@ fun ScoutLogo(
                     modifier = Modifier.size(markSize),
                 )
                 Text(
-                    text = stringResource(R.string.app_name),
+                    text = stringResource(R.string.header_brand_name),
                     style = textStyle,
                     color = ScoutColors.Brand,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

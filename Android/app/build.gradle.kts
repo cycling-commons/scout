@@ -5,6 +5,7 @@ plugins {
 
 import org.gradle.api.tasks.testing.Test
 import java.io.File
+import java.util.Base64
 
 val jdkMajor = JavaVersion.current().majorVersion.toInt()
 
@@ -132,9 +133,49 @@ tasks.register("prepareInstanceConfig") {
             ?: error("SCOUT_INSTANCE_URL missing in ${source.name}")
         val name = env["SCOUT_INSTANCE_NAME"]
             ?: error("SCOUT_INSTANCE_NAME missing in ${source.name}")
+        val clientId = env["SCOUT_OAUTH_CLIENT_ID"] ?: "scout-android"
         outFile.parentFile.mkdirs()
         outFile.writeText(
-            """{"instance_url":"$url","instance_name":"$name"}""",
+            """{"instance_url":"$url","instance_name":"$name","oauth_client_id":"$clientId"}""",
+        )
+    }
+}
+
+tasks.register("prepareStagingInstanceConfig") {
+    val stagingOverride = File(androidRoot, ".env.staging.local")
+    val devOverride = File(androidRoot, ".env.dev.local")
+    val fallback = File(androidRoot, ".env.example")
+    val outFile = layout.buildDirectory.file("generated/instance-staging/assets/instance.json").get().asFile
+
+    inputs.file(fallback)
+    if (devOverride.exists()) inputs.file(devOverride)
+    if (stagingOverride.exists()) inputs.file(stagingOverride)
+    outputs.file(outFile)
+
+    doLast {
+        val source = when {
+            stagingOverride.exists() -> stagingOverride
+            devOverride.exists() -> devOverride
+            else -> fallback
+        }
+        val env = parseEnvFile(source)
+        val url = env["SCOUT_INSTANCE_URL"]
+            ?: error("SCOUT_INSTANCE_URL missing in ${source.name}")
+        val name = env["SCOUT_INSTANCE_NAME"]
+            ?: error("SCOUT_INSTANCE_NAME missing in ${source.name}")
+        val clientId = env["SCOUT_OAUTH_CLIENT_ID"] ?: "scout-android-staging"
+        val basicUser = env["SCOUT_BASIC_AUTH_USER"].orEmpty()
+        val basicPass = env["SCOUT_BASIC_AUTH_PASS"].orEmpty()
+        val basicJson = if (basicUser.isNotEmpty() || basicPass.isNotEmpty()) {
+            val encoded = Base64.getEncoder()
+                .encodeToString("$basicUser:$basicPass".toByteArray(Charsets.UTF_8))
+            ""","basic_auth":"Basic $encoded""""
+        } else {
+            ""
+        }
+        outFile.parentFile.mkdirs()
+        outFile.writeText(
+            """{"instance_url":"$url","instance_name":"$name","oauth_client_id":"$clientId"$basicJson}""",
         )
     }
 }
@@ -147,12 +188,18 @@ android {
         applicationId = "org.cyclingcommons.scout"
         minSdk = 26
         targetSdk = 37
-        versionCode = 6
-        versionName = "1.3.0"
+        versionCode = 21
+        versionName = "1.4.14"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
+        create("staging") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".staging"
+            versionNameSuffix = "-staging"
+            matchingFallbacks += listOf("debug")
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(
@@ -178,6 +225,9 @@ android {
             assets.srcDir("build/generated/instance/assets")
             assets.srcDir("build/generated/brand/assets")
             res.srcDir("build/generated/brand/res")
+        }
+        getByName("staging") {
+            assets.srcDir("build/generated/instance-staging/assets")
         }
     }
 
@@ -205,6 +255,7 @@ dependencies {
 
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.core:core-splashscreen:1.0.1")
+    implementation("androidx.browser:browser:1.8.0")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
@@ -219,11 +270,14 @@ dependencies {
     implementation("io.coil-kt:coil-svg:2.7.0")
 
     implementation("org.json:json:20240303")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
 
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
@@ -240,6 +294,7 @@ tasks.named("preBuild") {
         "prepareHelpContent",
         "prepareLegalContent",
         "prepareInstanceConfig",
+        "prepareStagingInstanceConfig",
         "prepareBrandAssets",
         "prepareBrandSvg",
         "prepareSplashIcon",

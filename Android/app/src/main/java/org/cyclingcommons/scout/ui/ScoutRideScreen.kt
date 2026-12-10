@@ -2,7 +2,7 @@ package org.cyclingcommons.scout.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.activity.result.PickVisualMediaRequest
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -84,6 +84,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.core.content.ContextCompat
 import org.cyclingcommons.scout.R
+import org.cyclingcommons.scout.PhotoDraft
 import org.cyclingcommons.scout.RideUiModel
 import org.cyclingcommons.scout.domain.PoiType
 import org.cyclingcommons.scout.domain.Tile
@@ -92,6 +93,7 @@ import org.cyclingcommons.scout.domain.UiMode
 import org.cyclingcommons.scout.recording.RideFiles
 import org.cyclingcommons.scout.recording.RidePhotoStore
 import org.cyclingcommons.scout.recording.RideShareTarget
+import org.cyclingcommons.scout.sensors.BearingSampler
 import org.cyclingcommons.scout.ui.components.ScoutButton
 import org.cyclingcommons.scout.ui.components.ScoutLogo
 import org.cyclingcommons.scout.ui.components.StatusPill
@@ -129,7 +131,8 @@ fun ScoutRideScreen(
     onCameraCaptured: (Boolean) -> Unit,
     onPhotoPicked: (Uri?) -> Unit,
     onCameraPermissionDenied: () -> Unit,
-    onSavePhoto: (String) -> Unit,
+    onUseCurrentLocationForPhoto: () -> Unit,
+    onSavePhoto: (title: String, note: String) -> Unit,
     onDiscardPhoto: () -> Unit,
 ) {
     val scout = model.scout
@@ -143,8 +146,23 @@ fun ScoutRideScreen(
         ActivityResultContracts.TakePicture(),
     ) { success -> onCameraCaptured(success) }
     val pickPhoto = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickVisualMedia(),
+        ActivityResultContracts.OpenDocument(),
     ) { uri -> onPhotoPicked(uri) }
+    val requestMediaLocation = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { _ ->
+        pickPhoto.launch(arrayOf("image/*"))
+    }
+    fun launchPhotoPicker() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_MEDIA_LOCATION) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestMediaLocation.launch(Manifest.permission.ACCESS_MEDIA_LOCATION)
+        } else {
+            pickPhoto.launch(arrayOf("image/*"))
+        }
+    }
     val requestCamera = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
@@ -165,12 +183,14 @@ fun ScoutRideScreen(
     }
     val startLabel = stringResource(R.string.ride_action_start)
     val resumeLabel = stringResource(R.string.ride_action_resume)
+    val startToTagMsg = stringResource(R.string.ride_start_to_tag)
+    val resumeToTagMsg = stringResource(R.string.ride_resume_to_tag)
     LaunchedEffect(model.userMessage) {
         val message = model.userMessage ?: return@LaunchedEffect
-        val actionLabel = when (scout.timer) {
-            TimerState.IDLE -> startLabel
-            TimerState.PAUSED -> resumeLabel
-            TimerState.RUNNING -> null
+        val actionLabel = when {
+            scout.timer == TimerState.IDLE && message == startToTagMsg -> startLabel
+            scout.timer == TimerState.PAUSED && message == resumeToTagMsg -> resumeLabel
+            else -> null
         }
         val result = snackbarHostState.showSnackbar(
             message = message,
@@ -204,13 +224,8 @@ fun ScoutRideScreen(
             hasLocationPermission = model.hasLocationPermission,
             fixLabel = model.fixLabel,
             lastFitPath = model.lastFitPath,
-            onShareFit = {
-                if (model.atlasReviewUrl != null && model.atlasName != null) {
-                    showShare = true
-                } else {
-                    onShareFit(RideShareTarget.FILE)
-                }
-            },
+            unsentStandalonePhotoCount = model.unsentStandalonePhotoCount,
+            hasUnsentToShare = model.hasUnsentToShare,
             onOpenRides = onOpenRides,
             onAddPhoto = onAddPhoto,
             onSettings = onSettings,
@@ -290,17 +305,14 @@ fun ScoutRideScreen(
             PhotoSourceDialog(
                 hasCamera = hasCamera,
                 onTakePhoto = ::launchCamera,
-                onPickPhoto = {
-                    pickPhoto.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                    )
-                },
+                onPickPhoto = ::launchPhotoPicker,
                 onDismiss = onDismissPhotoChooser,
             )
         }
-        model.photoDraftPath?.let { draftPath ->
+        model.photoDraft?.let { draft ->
             PhotoCaptionDialog(
-                draftPath = draftPath,
+                draft = draft,
+                onUseCurrentLocation = onUseCurrentLocationForPhoto,
                 onSave = onSavePhoto,
                 onDiscard = onDiscardPhoto,
             )
@@ -316,7 +328,8 @@ private fun RideHeader(
     hasLocationPermission: Boolean,
     fixLabel: String?,
     lastFitPath: String?,
-    onShareFit: () -> Unit,
+    unsentStandalonePhotoCount: Int,
+    hasUnsentToShare: Boolean,
     onOpenRides: () -> Unit,
     onAddPhoto: () -> Unit,
     onSettings: () -> Unit,
@@ -329,17 +342,16 @@ private fun RideHeader(
             TimerState.PAUSED -> R.string.ride_state_paused
         },
     )
+    val hasItemsToShare = hasUnsentToShare
     Column(verticalArrangement = Arrangement.spacedBy(ScoutSpacing.sm)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                ScoutLogo(markSize = 48.dp)
-            }
-            Spacer(Modifier.weight(1f))
+            ScoutLogo(
+                markSize = 40.dp,
+                modifier = Modifier.weight(1f),
+            )
             StatusPill(
                 label = timerLabel,
                 dotColor = if (timer == TimerState.RUNNING) {
@@ -352,31 +364,31 @@ private fun RideHeader(
                 },
             )
             if (timer != TimerState.RUNNING) {
-                IconButton(onClick = onOpenRides) {
-                    Icon(
-                        imageVector = Icons.Filled.Folder,
-                        contentDescription = stringResource(R.string.ride_action_rides),
-                        tint = ScoutColors.TextSecondary,
-                    )
-                }
-            }
-            if (timer == TimerState.IDLE && lastFitPath != null) {
-                IconButton(onClick = onShareFit) {
+                IconButton(
+                    onClick = onOpenRides,
+                    modifier = Modifier.size(40.dp),
+                ) {
                     Icon(
                         imageVector = Icons.Filled.Share,
                         contentDescription = stringResource(R.string.ride_action_share),
-                        tint = ScoutColors.TextSecondary,
+                        tint = if (hasItemsToShare) ScoutColors.Brand else ScoutColors.TextSecondary,
                     )
                 }
             }
-            IconButton(onClick = onHelp) {
+            IconButton(
+                onClick = onHelp,
+                modifier = Modifier.size(40.dp),
+            ) {
                 Icon(
                     imageVector = Icons.Filled.Help,
                     contentDescription = stringResource(R.string.ride_action_help),
                     tint = ScoutColors.TextSecondary,
                 )
             }
-            IconButton(onClick = onSettings) {
+            IconButton(
+                onClick = onSettings,
+                modifier = Modifier.size(40.dp),
+            ) {
                 Icon(
                     imageVector = Icons.Filled.Settings,
                     contentDescription = stringResource(R.string.ride_action_settings),
@@ -427,24 +439,22 @@ private fun RideHeader(
                     alignEnd = true,
                 )
             }
-            if (timer == TimerState.RUNNING) {
-                Icon(
-                    imageVector = Icons.Filled.PhotoCamera,
-                    contentDescription = stringResource(R.string.ride_action_photo),
-                    tint = ScoutColors.TextPrimary,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .offset(x = 28.dp, y = 5.dp)
-                        .size(52.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onAddPhoto)
-                        .semantics {
-                            role = Role.Button
-                        },
-                )
-            }
+            Icon(
+                imageVector = Icons.Filled.PhotoCamera,
+                contentDescription = stringResource(R.string.ride_action_photo),
+                tint = ScoutColors.TextPrimary,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .offset(x = 28.dp, y = 5.dp)
+                    .size(52.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onAddPhoto)
+                    .semantics {
+                        role = Role.Button
+                    },
+            )
         }
-        val canOpenRides = timer == TimerState.IDLE && lastFitPath != null
+        val canOpenRides = timer == TimerState.IDLE && hasItemsToShare
         Text(
             text = when {
                 !hasLocationPermission -> stringResource(R.string.ride_permission_needed)
@@ -454,13 +464,18 @@ private fun RideHeader(
                     R.string.ride_last_file,
                     RideFiles.displayName(File(lastFitPath)),
                 )
+                unsentStandalonePhotoCount > 0 -> pluralStringResource(
+                    R.plurals.ride_standalone_photos_hint,
+                    unsentStandalonePhotoCount,
+                    unsentStandalonePhotoCount,
+                )
                 else -> stringResource(R.string.ride_waiting_for_fix)
             },
             style = MaterialTheme.typography.bodySmall,
-            color = if (hasLocationPermission) {
-                ScoutColors.TextSecondary
-            } else {
-                ScoutColors.Warning
+            color = when {
+                !hasLocationPermission -> ScoutColors.Warning
+                canOpenRides && fixLabel == null -> ScoutColors.Brand
+                else -> ScoutColors.TextSecondary
             },
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -557,11 +572,34 @@ private fun PhotoSourceDialog(
 
 @Composable
 private fun PhotoCaptionDialog(
-    draftPath: String,
-    onSave: (String) -> Unit,
+    draft: PhotoDraft,
+    onUseCurrentLocation: () -> Unit,
+    onSave: (title: String, note: String) -> Unit,
     onDiscard: () -> Unit,
 ) {
-    var caption by remember(draftPath) { mutableStateOf("") }
+    var title by remember(draft.path) { mutableStateOf("") }
+    var note by remember(draft.path) { mutableStateOf("") }
+    val bearingLabel = draft.bearingDeg?.let(BearingSampler::format)
+    val metaLabel = when {
+        draft.lat != null && draft.lon != null && bearingLabel != null ->
+            stringResource(R.string.settings_ride_photo_gps_bearing, draft.lat, draft.lon, bearingLabel)
+        draft.lat != null && draft.lon != null ->
+            stringResource(R.string.settings_ride_photo_gps, draft.lat, draft.lon)
+        bearingLabel != null ->
+            stringResource(R.string.settings_ride_photo_bearing, bearingLabel)
+        else ->
+            stringResource(R.string.settings_ride_photo_no_gps)
+    }
+    val needsGpsOptIn = !draft.fromCamera && (draft.lat == null || draft.lon == null)
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = ScoutColors.TextPrimary,
+        unfocusedTextColor = ScoutColors.TextPrimary,
+        focusedBorderColor = ScoutColors.Brand,
+        unfocusedBorderColor = ScoutColors.OutlineStrong,
+        focusedLabelColor = ScoutColors.Brand,
+        unfocusedLabelColor = ScoutColors.TextSecondary,
+        cursorColor = ScoutColors.Brand,
+    )
     AlertDialog(
         onDismissRequest = onDiscard,
         title = {
@@ -571,39 +609,67 @@ private fun PhotoCaptionDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(ScoutSpacing.md)) {
+            Column(verticalArrangement = Arrangement.spacedBy(ScoutSpacing.sm)) {
                 AsyncImage(
-                    model = java.io.File(draftPath),
+                    model = File(draft.path),
                     contentDescription = stringResource(R.string.ride_photo_preview),
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 220.dp)
+                        .heightIn(max = 200.dp)
                         .clip(RoundedCornerShape(ScoutDimens.cardCorner)),
                 )
+                if (needsGpsOptIn) {
+                    Text(
+                        text = stringResource(R.string.ride_photo_no_exif_gps),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ScoutColors.Warning,
+                    )
+                    ScoutButton(
+                        label = stringResource(R.string.ride_photo_use_current_location),
+                        onClick = onUseCurrentLocation,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    Text(
+                        text = metaLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (draft.lat != null) ScoutColors.TextSecondary else ScoutColors.Warning,
+                    )
+                    if (draft.usingPhoneLocation) {
+                        Text(
+                            text = stringResource(R.string.ride_photo_using_phone_location),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ScoutColors.Warning,
+                        )
+                    }
+                }
                 OutlinedTextField(
-                    value = caption,
-                    onValueChange = { caption = it.take(RidePhotoStore.CAPTION_MAX) },
+                    value = title,
+                    onValueChange = { title = it.take(RidePhotoStore.TITLE_MAX) },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text(stringResource(R.string.ride_photo_caption_hint)) },
+                    label = { Text(stringResource(R.string.ride_photo_title_hint)) },
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Sentences,
+                    ),
+                    singleLine = true,
+                    colors = fieldColors,
+                )
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it.take(RidePhotoStore.NOTE_MAX) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(stringResource(R.string.ride_photo_note_hint)) },
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Sentences,
                     ),
                     maxLines = 3,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = ScoutColors.TextPrimary,
-                        unfocusedTextColor = ScoutColors.TextPrimary,
-                        focusedBorderColor = ScoutColors.Brand,
-                        unfocusedBorderColor = ScoutColors.OutlineStrong,
-                        focusedLabelColor = ScoutColors.Brand,
-                        unfocusedLabelColor = ScoutColors.TextSecondary,
-                        cursorColor = ScoutColors.Brand,
-                    ),
+                    colors = fieldColors,
                 )
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSave(caption) }) {
+            TextButton(onClick = { onSave(title, note) }) {
                 Text(
                     text = stringResource(R.string.ride_photo_save),
                     color = ScoutColors.Brand,

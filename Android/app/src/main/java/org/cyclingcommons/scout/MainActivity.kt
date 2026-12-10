@@ -26,6 +26,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
+import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
@@ -38,7 +39,9 @@ import org.cyclingcommons.scout.ui.RecoveryScreen
 import org.cyclingcommons.scout.ui.RidePhotosScreen
 import org.cyclingcommons.scout.ui.RidesScreen
 import org.cyclingcommons.scout.ui.ScoutRideScreen
+import org.cyclingcommons.scout.ui.SendToCcScreen
 import org.cyclingcommons.scout.ui.SettingsScreen
+import org.cyclingcommons.scout.ui.SurfaceEndPickerScreen
 import org.cyclingcommons.scout.ui.theme.ScoutColors
 import org.cyclingcommons.scout.ui.theme.ScoutTheme
 import org.cyclingcommons.scout.ui.theme.ThemeMode
@@ -59,6 +62,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         paintColdStart()
+        handleOAuthIntent(intent)
         setContent {
             val model by rideVm.ui.collectAsStateWithLifecycle()
             val dark = model.themeMode.isDark()
@@ -112,6 +116,7 @@ class MainActivity : ComponentActivity() {
                             Screen.SETTINGS -> SettingsScreen(
                                 imperial = model.imperial,
                                 keepScreenOn = model.keepScreenOn,
+                                savePhotosToGallery = model.savePhotosToGallery,
                                 themeMode = model.themeMode,
                                 radarLabel = getString(
                                     R.string.settings_radar_preferred,
@@ -120,8 +125,13 @@ class MainActivity : ComponentActivity() {
                                         ?: getString(R.string.radar_none),
                                     model.radar.transport.name.lowercase(),
                                 ),
+                                atlasName = model.atlasName,
+                                ccAccount = model.ccAccount,
+                                onCcSignIn = { rideVm.beginCcSignIn(::openCustomTab) },
+                                onCcSignOut = rideVm::signOutCc,
                                 onImperial = rideVm::setImperial,
                                 onKeepScreenOn = rideVm::setKeepScreenOn,
+                                onSavePhotosToGallery = rideVm::setSavePhotosToGallery,
                                 onThemeMode = rideVm::setThemeMode,
                                 onPairRadar = {
                                     requestNeededPermissions()
@@ -129,24 +139,81 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onHelp = { rideVm.openHelp() },
                                 onReplayIntro = rideVm::replayIntro,
+                                onOpenLink = ::openLink,
                                 onBack = rideVm::closeSettings,
                             )
                             Screen.RIDES -> RidesScreen(
                                 rides = model.rides,
+                                unsentStandalonePhotoCount = model.unsentStandalonePhotoCount,
+                                sentStandalonePhotoCount = model.sentStandalonePhotoCount,
+                                sentRecords = model.sentRecords,
                                 atlasName = model.atlasName,
                                 atlasReviewUrl = model.atlasReviewUrl,
                                 onShareRide = { ride, target ->
                                     rideVm.shareRide(ride, target) { share(it) }
                                 },
+                                onShareStandalonePhotos = { target ->
+                                    rideVm.shareStandalonePhotos(target) { share(it) }
+                                },
+                                onDeleteAllSentStandalonePhotos = rideVm::deleteAllSentStandalonePhotos,
+                                onOpenLink = ::openLink,
                                 onDeleteRide = rideVm::deleteRide,
                                 onOpenRidePhotos = rideVm::openRidePhotos,
+                                onOpenStandalonePhotos = rideVm::openStandalonePhotos,
                                 onBack = rideVm::closeRides,
                             )
                             Screen.RIDE_PHOTOS -> RidePhotosScreen(
                                 rideName = model.viewingRideName.orEmpty(),
+                                rideFileName = model.viewingRideFileName,
+                                isStandalone = model.viewingStandalonePhotos,
                                 photos = model.viewingPhotos,
+                                sentRecords = model.sentRecords,
+                                atlasName = model.atlasName,
+                                atlasReviewUrl = model.atlasReviewUrl,
+                                onSharePhoto = { photo, target ->
+                                    rideVm.sharePhoto(photo, target) { share(it) }
+                                },
+                                onDeleteAllSentStandalonePhotos = rideVm::deleteAllSentStandalonePhotos,
+                                onOpenLink = ::openLink,
+                                onEditPhoto = rideVm::updateViewingPhotoMeta,
+                                onDeletePhoto = rideVm::deleteViewingPhoto,
                                 onBack = rideVm::closeRidePhotos,
                             )
+                            Screen.SEND_TO_CC -> {
+                                val session = model.sendSession
+                                val atlas = model.atlasName
+                                if (session != null && atlas != null) {
+                                    SendToCcScreen(
+                                        atlasName = atlas,
+                                        account = model.ccAccount,
+                                        isRecording = model.scout.timer == TimerState.RUNNING,
+                                        session = session,
+                                        onSignIn = { rideVm.beginCcSignIn(::openCustomTab) },
+                                        onOpenSurfaceEndPicker = rideVm::openSurfaceEndPicker,
+                                        onSend = rideVm::sendCurrentSessionToCc,
+                                        onOpenLink = ::openLink,
+                                        onExportManual = {
+                                            rideVm.exportManualFromSendSession { share(it) }
+                                        },
+                                        onBack = rideVm::closeSendToCc,
+                                    )
+                                }
+                            }
+                            Screen.SURFACE_END_PICKER -> {
+                                val stretch = model.editingOpenStretch
+                                if (stretch != null) {
+                                    SurfaceEndPickerScreen(
+                                        stretch = stretch,
+                                        onConfirmEnd = { endIdx ->
+                                            rideVm.setSurfaceStretchEnd(stretch.localId, endIdx)
+                                        },
+                                        onLeaveOpen = {
+                                            rideVm.setSurfaceStretchEnd(stretch.localId, null)
+                                        },
+                                        onBack = rideVm::closeSurfaceEndPicker,
+                                    )
+                                }
+                            }
                             Screen.HELP -> HelpScreen(
                                 onBack = rideVm::closeHelp,
                                 onOpenLink = ::openLink,
@@ -177,6 +244,7 @@ class MainActivity : ComponentActivity() {
                                 onCameraCaptured = rideVm::onCameraCaptured,
                                 onPhotoPicked = rideVm::onPhotoPicked,
                                 onCameraPermissionDenied = rideVm::onCameraPermissionDenied,
+                                onUseCurrentLocationForPhoto = rideVm::useCurrentLocationForPhotoDraft,
                                 onSavePhoto = rideVm::savePhoto,
                                 onDiscardPhoto = rideVm::discardPhotoDraft,
                             )
@@ -250,6 +318,32 @@ class MainActivity : ComponentActivity() {
             startActivity(intent)
         } else {
             startActivity(Intent.createChooser(intent, getString(R.string.settings_share)))
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleOAuthIntent(intent)
+    }
+
+    private fun handleOAuthIntent(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme == packageName && data.host == "oauth" && data.path?.startsWith("/callback") == true) {
+            rideVm.handleOAuthCallback(data)
+            intent.data = null
+        }
+    }
+
+    private fun openCustomTab(url: String) {
+        val uri = Uri.parse(url)
+        runCatching {
+            CustomTabsIntent.Builder()
+                .setShowTitle(true)
+                .build()
+                .launchUrl(this, uri)
+        }.onFailure {
+            openLink(url)
         }
     }
 

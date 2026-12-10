@@ -1,5 +1,6 @@
 <resources>
     <string name="app_name">Scout</string>
+    <string name="header_brand_name">Scout</string>
     <string name="brand_tagline">Tag the ride. Build the map.</string>
 
     <string name="ride_notification_title">Scout ride</string>
@@ -22,8 +23,8 @@
     <string name="ride_stop_confirm_action">Stop ride</string>
     <string name="ride_action_settings">Settings</string>
     <string name="ride_action_help">How Scout works</string>
-    <string name="ride_action_share">Share last ride</string>
-    <string name="ride_action_rides">Rides</string>
+    <string name="ride_action_share">Share rides &amp; photos</string>
+    <string name="ride_action_rides">Rides &amp; photos</string>
     <string name="ride_permission_needed">Location permission needed</string>
     <string name="ride_waiting_for_fix">Waiting for GPS</string>
     <string name="ride_start_to_tag">Start your ride before you can tag tiles.</string>
@@ -37,21 +38,98 @@
     <string name="ride_action_photo">Add photo</string>
     <string name="ride_start_to_photo">Start your ride before you can add a photo.</string>
     <string name="ride_photo_title">Add a photo</string>
-    <string name="ride_photo_chooser_hint">It will be tagged to your current GPS position.</string>
+    <string name="ride_photo_chooser_hint">Tagged with your current GPS position and compass bearing.</string>
     <string name="ride_photo_take">Take photo</string>
     <string name="ride_photo_pick">Choose from phone</string>
-    <string name="ride_photo_caption_title">Photo note</string>
+    <string name="ride_photo_caption_title">Photo details</string>
+    <string name="ride_photo_title_hint">Title (optional)</string>
+    <string name="ride_photo_note_hint">Short note (optional)</string>
     <string name="ride_photo_caption_hint">Optional text</string>
     <string name="ride_photo_preview">Ride photo</string>
     <string name="ride_photo_save">Save</string>
+    <string name="ride_photo_save_and_send">Save &amp; send</string>
     <string name="ride_photo_discard">Discard</string>
+    <string name="ride_photo_no_exif_gps">This photo has no GPS location. Use your current position instead?</string>
+    <string name="ride_photo_use_current_location">Use my current location</string>
+    <string name="ride_photo_using_phone_location">Using your current location</string>
+    <string name="ride_photo_no_phone_fix">No current GPS fix available yet</string>
+    <plurals name="ride_standalone_photos_hint">
+        <item quantity="one">%1$d photo saved — tap to share</item>
+        <item quantity="other">%1$d photos saved — tap to share</item>
+    </plurals>
     <string name="ride_photo_saved">Photo saved</string>
     <string name="ride_photo_failed">Could not add that photo</string>
     <string name="ride_photo_camera_denied">Camera permission needed to take a photo</string>
     <string name="ride_share_failed">Could not share this ride</string>
     <string name="share_ride_title">Share ride</string>
-    <string name="share_ride_hint">%1$s opens the review page in your browser. Scout saves the FIT or zip to Downloads first, so you can choose or drop it there.</string>
+    <string name="share_ride_hint">Send tags and photos directly to your %1$s Scout inbox, or share the file with other apps.</string>
     <string name="share_other_apps">Other apps</string>
+    <string name="cc_account_title">Account</string>
+    <string name="cc_signed_in_as">Signed in as %1$s</string>
+    <string name="cc_signed_in_generic">Signed in to %1$s</string>
+    <string name="cc_not_signed_in">Not signed in to %1$s</string>
+    <string name="cc_sign_in_prompt">Sign in to %1$s to send tags and photos to your private Scout inbox.</string>
+    <string name="cc_sign_in_action">Sign in to %1$s</string>
+    <string name="cc_sign_in_again">Sign in again</string>
+    <string name="cc_sign_out_action">Sign out</string>
+    <string name="cc_signed_out_message">Signed out</string>
+    <string name="cc_signed_out_revoke_warning">Signed out locally — revoke Scout in your account settings on the website if needed.</string>
+    <string name="cc_send_title">Send to %1$s</string>
+    <string name="cc_preparing">Reading tags and photos…</string>
+    <string name="cc_send_summary_title">Ready to send</string>
+    <string name="cc_send_summary_tags_and_photos">Send %1$s and %2$s</string>
+    <string name="cc_send_summary_only">Send %1$s</string>
+    <string name="cc_send_summary_empty">No tags or geolocated photos to send</string>
+    <string name="cc_send_privacy_note">Only tags, surface stretches, and photos are sent to your private Scout inbox — never your ride file or full route.</string>
+    <string name="cc_photo_only_item">Photo</string>
+    <string name="cc_open_stretch_title">Unfinished surface stretches</string>
+    <string name="cc_open_stretch_hint">Tap Set the end to mark where the surface ended. Stretches left open are not sent.</string>
+    <string name="cc_open_stretch_unresolved">Needs end point (skipped if left open)</string>
+    <string name="cc_open_stretch_resolved">End set · %1$s</string>
+    <string name="cc_set_end">Set the end</string>
+    <string name="cc_change_end">Change end</string>
+    <string name="cc_send_action">Send to Scout inbox</string>
+    <string name="cc_send_success">Sent %1$s to your Scout inbox</string>
+    <string name="cc_send_success_hint">Finish and submit them on the website. Unfinished drafts are deleted after 14 days.</string>
+    <string name="cc_open_inbox">Finish on website</string>
+    <string name="cc_open_website_action">Open website to continue</string>
+    <string name="cc_photo_consent_title">Photo licence confirmation needed</string>
+    <string name="cc_photo_consent_guidance">If you left the photo licence checkbox unticked when signing in, open %1$s once to confirm it, then return here and tap Send again.</string>
+    <string name="cc_photo_consent_action">Confirm photo licence on %1$s</string>
+    <string name="cc_stop_recording_before_send">Stop recording before sending.</string>
+    <string name="cc_export_manual_fallback">Save to Downloads &amp; open web review</string>
+    <string name="cc_sent_badge">Sent to inbox — tap to open</string>
+    <string name="rides_section_to_send">To send</string>
+    <string name="rides_section_sent">Sent</string>
+    <string name="rides_sent_photos_title">Sent photos</string>
+    <string name="rides_sent_photos_subtitle">Already sent to your Scout inbox — tap to view or delete</string>
+    <string name="rides_delete_all_sent">Delete all sent</string>
+    <string name="rides_delete_all_sent_confirm_title">Delete sent photos?</string>
+    <string name="rides_delete_all_sent_confirm_message">Removes sent standalone photos from Scout. Copies in your phone gallery stay untouched.</string>
+    <string name="settings_save_photos_to_gallery">Save taken photos to gallery</string>
+    <string name="settings_save_photos_to_gallery_hint">Also save a copy of photos taken in Scout to Pictures/Scout on your phone.</string>
+    <string name="cc_surface_end_title">Where did the surface end?</string>
+    <string name="cc_surface_end_subtitle">%1$s · %2$s selected of %3$s to ride end</string>
+    <string name="cc_surface_end_tap_hint">Tap or drag on the line to place the end</string>
+    <string name="cc_surface_end_confirm">Confirm end</string>
+    <string name="cc_surface_ran_to_end">It ran to the end</string>
+    <string name="cc_surface_skip">Leave open</string>
+    <plurals name="cc_tag_count">
+        <item quantity="one">%1$d tag</item>
+        <item quantity="other">%1$d tags</item>
+    </plurals>
+    <plurals name="cc_photo_count">
+        <item quantity="one">%1$d photo</item>
+        <item quantity="other">%1$d photos</item>
+    </plurals>
+    <plurals name="cc_draft_count">
+        <item quantity="one">%1$d draft</item>
+        <item quantity="other">%1$d drafts</item>
+    </plurals>
+    <plurals name="cc_photos_missing_gps">
+        <item quantity="one">%1$d photo has no GPS fix and cannot be sent.</item>
+        <item quantity="other">%1$d photos have no GPS fix and cannot be sent.</item>
+    </plurals>
     <string name="surface_open_banner">Surface open: %1$s</string>
     <string name="surface_open_action">Tap to END</string>
 
@@ -108,7 +186,7 @@
     <string name="settings_radar_hint">Radar costs extra power. Prefer ANT+ when the phone has it.</string>
     <string name="settings_radar_preferred">Preferred: %1$s · %2$s</string>
     <string name="settings_radar_pair">Pair / change radar</string>
-    <string name="settings_rides">Rides</string>
+    <string name="settings_rides">Rides &amp; photos</string>
     <string name="settings_rides_hint">Kept on this phone until you delete them — share anytime.</string>
     <string name="settings_rides_empty">No rides recorded yet</string>
     <string name="settings_ride_meta">%1$s · %2$s</string>
@@ -117,16 +195,22 @@
         <item quantity="other">%1$d photos — tap to view</item>
     </plurals>
     <string name="settings_ride_photos_title">Ride photos</string>
-    <string name="settings_ride_photos_empty">No photos on this ride</string>
-    <string name="settings_ride_photo_no_caption">No caption</string>
+    <string name="settings_standalone_photos_title">Standalone photos</string>
+    <string name="settings_standalone_photos_subtitle">Taken without an active recording</string>
+    <string name="settings_ride_photos_empty">No photos yet</string>
+    <string name="settings_ride_photo_no_caption">Untitled photo</string>
+    <string name="settings_ride_photo_edit">Edit photo details</string>
+    <string name="settings_ride_photo_delete">Delete photo</string>
     <string name="settings_ride_photo_gps">%1$.5f, %2$.5f</string>
+    <string name="settings_ride_photo_gps_bearing">%1$.5f, %2$.5f · %3$s</string>
+    <string name="settings_ride_photo_bearing">Bearing %1$s</string>
     <string name="settings_ride_photo_no_gps">No GPS fix when saved</string>
     <string name="settings_share">Share</string>
     <string name="settings_delete">Delete</string>
     <string name="settings_about">About</string>
     <string name="settings_help">How Scout works</string>
     <string name="settings_show_intro">Show welcome screen</string>
-    <string name="settings_version">Scout v%1$s · MIT · no account, no analytics</string>
+    <string name="settings_version">Scout v%1$s · MIT · optional account, no analytics</string>
 
     <!-- Help (fallback if help.json failed to bundle) -->
     <string name="help_title_fallback">Help</string>
@@ -167,14 +251,14 @@
     <!-- Intro -->
     <string name="intro_powering">powering the</string>
     <string name="intro_point_tag">Tap a tile to stamp hazards, closures, surfaces and resupply onto your ride.</string>
-    <string name="intro_point_photo">While recording, you can take or pick a photo and add a short note. Optional — tagging works without it.</string>
+    <string name="intro_point_photo">During or outside a ride, you can take or pick a photo with compass bearing, a title, and a short note. Optional — tagging works without it.</string>
     <string name="intro_point_radar">Pair a bike radar to log overtaking traffic — optional, and off until you ask.</string>
-    <string name="intro_point_private">Tags stay in a FIT file on this phone; photos and notes sit next to it. No account, no upload — at least nothing automatically.</string>
+    <string name="intro_point_private">Rides and photos stay on this phone until you choose to send tags or photos to your private Scout inbox. Account sign-in is optional — nothing uploads automatically.</string>
     <string name="intro_permissions_title">Permissions</string>
     <string name="intro_permission_location">Location (precise): your GPS track and where tags land on the map.</string>
     <string name="intro_permission_notifications">Notifications: the ride-in-progress indicator while a session is open.</string>
     <string name="intro_permission_bluetooth">Nearby devices: only if you pair a BLE radar later — tagging works without it.</string>
-    <string name="intro_permission_camera">Camera: only if you take a photo during a ride. Picking from the gallery uses the system picker and does not need this.</string>
+    <string name="intro_permission_camera">Camera: only if you take a photo. Picking from the gallery uses the system picker and does not need this.</string>
     <string name="intro_permissions_when">Android asks after you tap Get started. You can change these anytime in system Settings.</string>
     <string name="intro_legal_title">Safety &amp; legal</string>
     <string name="intro_legal_summary">Scout is a ride logger, not navigation or crash protection. Your ride stays on this device until you share it.</string>

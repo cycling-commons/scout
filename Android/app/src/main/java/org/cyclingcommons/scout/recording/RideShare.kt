@@ -6,6 +6,9 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import java.io.File
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 
 enum class RideShareTarget { ATLAS, FILE }
 
@@ -15,6 +18,9 @@ data class PackedRide(
 )
 
 object RideShare {
+    private val STAMP_FMT: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneOffset.UTC)
+
     fun packed(context: Context, fitFile: File): PackedRide =
         if (RideZipPackager.needsZip(fitFile)) {
             val zip = File(context.cacheDir, "shares/${RideZipPackager.zipNameFor(fitFile)}")
@@ -22,6 +28,20 @@ object RideShare {
         } else {
             PackedRide(fitFile, "application/octet-stream")
         }
+
+    fun packedStandalonePhotos(context: Context): PackedRide? {
+        val photos = RidePhotoStore.listStandalone(context)
+        if (photos.isEmpty()) return null
+        val stamp = STAMP_FMT.format(Instant.now())
+        val zip = File(context.cacheDir, "shares/scout-photos-$stamp.zip")
+        return PackedRide(RideZipPackager.packPhotos(photos, zip), "application/zip")
+    }
+
+    fun packedSinglePhoto(context: Context, photo: RidePhoto): PackedRide {
+        val stamp = STAMP_FMT.format(Instant.ofEpochMilli(photo.capturedAtMs))
+        val zip = File(context.cacheDir, "shares/scout-photo-$stamp-${photo.id}.zip")
+        return PackedRide(RideZipPackager.packPhotos(listOf(photo), zip), "application/zip")
+    }
 
     fun copyToDownloads(context: Context, packed: PackedRide): Boolean =
         runCatching {

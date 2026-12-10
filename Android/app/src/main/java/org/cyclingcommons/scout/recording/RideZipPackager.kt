@@ -32,6 +32,10 @@ object RideZipPackager {
             zip.write(encodeScoutJson(tags).toByteArray(Charsets.UTF_8))
             zip.closeEntry()
 
+            zip.putNextEntry(ZipEntry(RidePhotoStore.MANIFEST_NAME))
+            zip.write(RidePhotoStore.encodeManifest(photos).toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+
             for (tag in tags) {
                 for ((path, file) in tag.files) {
                     if (!file.isFile) continue
@@ -45,6 +49,27 @@ object RideZipPackager {
     }
 
     fun zipNameFor(fitFile: File): String = RidePhotoStore.stem(fitFile) + ".zip"
+
+    /** Pack one or more photos + `photos.json` (with GPS, bearing, title, note) into a zip. */
+    fun packPhotos(photos: List<RidePhoto>, destZip: File): File {
+        require(photos.isNotEmpty()) { "No photos to pack" }
+        destZip.parentFile?.mkdirs()
+        if (destZip.exists()) destZip.delete()
+
+        ZipOutputStream(destZip.outputStream().buffered()).use { zip ->
+            zip.putNextEntry(ZipEntry(RidePhotoStore.MANIFEST_NAME))
+            zip.write(RidePhotoStore.encodeManifest(photos).toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+
+            for (photo in photos) {
+                if (!photo.file.isFile) continue
+                zip.putNextEntry(ZipEntry("photos/${photo.fileName}"))
+                photo.file.inputStream().use { it.copyTo(zip) }
+                zip.closeEntry()
+            }
+        }
+        return destZip
+    }
 
     internal fun utcIso(epochMs: Long): String =
         Instant.ofEpochMilli(epochMs).atOffset(ZoneOffset.UTC)
@@ -67,11 +92,21 @@ object RideZipPackager {
                     }
                 val note =
                     group
-                        .map { it.caption.trim() }
+                        .map { bundleNote(it) }
                         .firstOrNull { it.isNotEmpty() }
-                        ?.take(RidePhotoStore.CAPTION_MAX)
                 BundleTag(at = at, note = note, files = files)
             }
+
+    internal fun bundleNote(photo: RidePhoto): String {
+        val t = photo.title.trim()
+        val n = photo.note.trim()
+        val combined = when {
+            t.isNotEmpty() && n.isNotEmpty() -> "$t — $n"
+            t.isNotEmpty() -> t
+            else -> n
+        }
+        return combined.take(RidePhotoStore.CAPTION_MAX)
+    }
 
     internal fun encodeScoutJson(tags: List<BundleTag>): String {
         val tagsJson = JSONArray()

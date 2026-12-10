@@ -17,7 +17,21 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.OkHttpClient
 import org.cyclingcommons.scout.a11y.isTalkBackActive
+import org.cyclingcommons.scout.cc.CcAccountState
+import org.cyclingcommons.scout.cc.CcAuthException
+import org.cyclingcommons.scout.cc.CcAuthManager
+import org.cyclingcommons.scout.cc.CcBatchProgress
+import org.cyclingcommons.scout.cc.CcBatchResult
+import org.cyclingcommons.scout.cc.CcDiscoveryClient
+import org.cyclingcommons.scout.cc.CcSentStore
+import org.cyclingcommons.scout.cc.CcUploadClient
+import org.cyclingcommons.scout.cc.ExtractedRideDrafts
+import org.cyclingcommons.scout.cc.KeystoreCcTokenStore
+import org.cyclingcommons.scout.cc.OpenSurfaceStretch
+import org.cyclingcommons.scout.cc.RideDraftExtractor
+import org.cyclingcommons.scout.cc.SentInboxRecord
 import org.cyclingcommons.scout.domain.ScoutController
 import org.cyclingcommons.scout.domain.ScoutUiState
 import org.cyclingcommons.scout.domain.Timings
@@ -35,6 +49,8 @@ import org.cyclingcommons.scout.recording.RideShare
 import org.cyclingcommons.scout.recording.RideShareTarget
 import org.cyclingcommons.scout.instance.InstanceConfigLoader
 import org.cyclingcommons.scout.R
+import org.cyclingcommons.scout.sensors.BearingSampler
+import org.cyclingcommons.scout.sensors.LocationFix
 import org.cyclingcommons.scout.sensors.LocationSampler
 import org.cyclingcommons.scout.sensors.radar.RadarCoordinator
 import org.cyclingcommons.scout.sensors.radar.RadarDeviceRow
@@ -53,12 +69,45 @@ enum class Screen {
     PAIR_RADAR,
     RIDE_PHOTOS,
     RIDES,
+    SEND_TO_CC,
+    SURFACE_END_PICKER,
+}
+
+enum class SendSourceKind { RIDE, STANDALONE_PHOTOS, SINGLE_PHOTO }
+
+data class SendSessionState(
+    val sourceKind: SendSourceKind,
+    val sourceLabel: String,
+    val sentKey: String,
+    val fitFile: File? = null,
+    val singlePhoto: RidePhoto? = null,
+    val loading: Boolean = true,
+    val loadError: String? = null,
+    val extracted: ExtractedRideDrafts? = null,
+    val sending: Boolean = false,
+    val progress: CcBatchProgress? = null,
+    val result: CcBatchResult? = null,
+    val returnScreen: Screen = Screen.RIDES,
+) {
+    val allowManualExport: Boolean get() = sourceKind == SendSourceKind.RIDE
 }
 
 data class RecoveryPrompt(
     val elapsedLabel: String,
     val sampleCount: Long,
     val fitFileName: String,
+)
+
+data class PhotoDraft(
+    val path: String,
+    val capturedAtMs: Long,
+    val lat: Double?,
+    val lon: Double?,
+    val accuracyM: Double?,
+    val bearingDeg: Double?,
+    val attachedToRide: Boolean,
+    val fromCamera: Boolean = true,
+    val usingPhoneLocation: Boolean = false,
 )
 
 data class RideUiModel(
@@ -74,20 +123,35 @@ data class RideUiModel(
     val radar: RadarStatus = RadarStatus(),
     val imperial: Boolean = false,
     val keepScreenOn: Boolean = false,
+    val savePhotosToGallery: Boolean = true,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val rides: List<RideFile> = emptyList(),
     /** Transient rider hint (e.g. tapped a tile before recording). */
     val userMessage: String? = null,
     val recovery: RecoveryPrompt? = null,
     val showPhotoChooser: Boolean = false,
-    /** Absolute path of a compressed JPEG waiting for a caption. */
-    val photoDraftPath: String? = null,
+    /** Compressed JPEG + captured location/bearing waiting for title & note. */
+    val photoDraft: PhotoDraft? = null,
     val viewingPhotos: List<RidePhoto> = emptyList(),
     val viewingRideName: String? = null,
+    val viewingRideFileName: String? = null,
+    val viewingStandalonePhotos: Boolean = false,
     /** Photos saved on the in-progress ride FIT. */
     val ridePhotoCount: Int = 0,
+    /** Total photos saved outside any ride recording. */
+    val standalonePhotoCount: Int = 0,
+    /** Standalone photos not yet sent to the Scout inbox. */
+    val unsentStandalonePhotoCount: Int = 0,
+    /** Standalone photos already sent to the Scout inbox (kept locally until deleted). */
+    val sentStandalonePhotoCount: Int = 0,
+    /** True when at least one unsent ride or unsent standalone photo is waiting to share. */
+    val hasUnsentToShare: Boolean = false,
     val atlasName: String? = null,
     val atlasReviewUrl: String? = null,
+    val ccAccount: CcAccountState = CcAccountState(),
+    val sentRecords: Map<String, SentInboxRecord> = emptyMap(),
+    val sendSession: SendSessionState? = null,
+    val editingOpenStretch: OpenSurfaceStretch? = null,
 )
 
 /**
@@ -103,11 +167,31 @@ class RideViewModel(app: Application) : AndroidViewModel(app) {
     private val controller = ScoutController()
     private val vehicles = VehicleCounter()
     private val location = LocationSampler(app)
+    private val bearingSampler = BearingSampler(app)
     private val radar = RadarCoordinator(app)
     private val appPrefs = AppPrefs(app)
     private val feedback = RideFeedback(app)
     private val recoveryStore = RideRecoveryStore(app)
     private val instance = InstanceConfigLoader.load(app)
+    private val httpClient = OkHttpClient.Builder().build()
+    private val scoutClientHeader = buildScoutClientHeader(app)
+    private val ccDiscovery = CcDiscoveryClient(
+        http = httpClient,
+        cacheFile = File(app.cacheDir, "cc_discovery.json"),
+    )
+    private val ccAuth = CcAuthManager(
+        http = httpClient,
+        discovery = ccDiscovery,
+        tokenStore = KeystoreCcTokenStore(app),
+        scoutClientHeader = scoutClientHeader,
+    )
+    private val ccUpload = CcUploadClient(
+        http = httpClient,
+        discovery = ccDiscovery,
+        auth = ccAuth,
+        scoutClientHeader = scoutClientHeader,
+    )
+    private val ccSentStore = CcSentStore(app)
 
     private var fitSession: RideFitSession? = null
     private var pendingRecovery: RideRecoveryStore.PendingRecovery? = null
@@ -124,6 +208,9 @@ class RideViewModel(app: Application) : AndroidViewModel(app) {
     private var rideStartedAtMs = 0L
     private var elapsedBeforePauseMs = 0L
     private var cameraCaptureFile: File? = null
+    private var pendingPhotoFix: LocationFix? = null
+    private var pendingPhotoBearingDeg: Double? = null
+    private var viewingRideFile: File? = null
 
     private val accessibilityManager =
         app.getSystemService(AccessibilityManager::class.java)
@@ -147,6 +234,11 @@ class RideViewModel(app: Application) : AndroidViewModel(app) {
                 } else {
                     withTimeoutOrNull(delayMs) { wakeSignal.receive() }
                 }
+            }
+        }
+        viewModelScope.launch {
+            ccAuth.account.collect { account ->
+                _ui.update { it.copy(ccAccount = account) }
             }
         }
         refreshPermissions()
@@ -203,6 +295,7 @@ class RideViewModel(app: Application) : AndroidViewModel(app) {
                 radar = radar.status.value,
                 imperial = appPrefs.imperial,
                 keepScreenOn = appPrefs.keepScreenOn,
+                savePhotosToGallery = appPrefs.savePhotosToGallery,
                 themeMode = appPrefs.themeMode,
             )
         }
@@ -262,6 +355,11 @@ class RideViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { it.copy(keepScreenOn = value) }
     }
 
+    fun setSavePhotosToGallery(value: Boolean) {
+        appPrefs.savePhotosToGallery = value
+        _ui.update { it.copy(savePhotosToGallery = value) }
+    }
+
     fun setThemeMode(value: ThemeMode) {
         appPrefs.themeMode = value
         _ui.update { it.copy(themeMode = value) }
@@ -308,6 +406,7 @@ class RideViewModel(app: Application) : AndroidViewModel(app) {
         controller.pause()
         elapsedBeforePauseMs += System.currentTimeMillis() - rideStartedAtMs
         location.stop()
+        bearingSampler.stop()
         radar.onRideStop()
         fitSession?.flush()
         RideForegroundService.sync(getApplication(), TimerState.PAUSED)
@@ -330,6 +429,7 @@ class RideViewModel(app: Application) : AndroidViewModel(app) {
         controller.stop()
         vehicles.resetRide()
         location.stop()
+        bearingSampler.stop()
         radar.onRideStop()
         elapsedBeforePauseMs = 0L
         sampleCount = 0L
@@ -437,27 +537,50 @@ class RideViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openPhotoChooser() {
+        bearingSampler.start()
+        pendingPhotoFix = location.latest
+        pendingPhotoBearingDeg = bearingSampler.currentBearingDeg(pendingPhotoFix)
         if (controller.timer != TimerState.RUNNING) {
-            val res = when (controller.timer) {
-                TimerState.PAUSED -> R.string.ride_resume_to_tag
-                else -> R.string.ride_start_to_photo
+            location.requestSingleFix { fix ->
+                if (fix != null) {
+                    pendingPhotoFix = fix
+                    val b = bearingSampler.currentBearingDeg(fix)
+                    if (b != null) pendingPhotoBearingDeg = b
+                    _ui.update { u ->
+                        val d = u.photoDraft
+                        if (d != null && d.fromCamera && (d.lat == null || d.lon == null)) {
+                            u.copy(
+                                photoDraft = d.copy(
+                                    lat = fix.latitude,
+                                    lon = fix.longitude,
+                                    accuracyM = fix.accuracyM?.toDouble(),
+                                ),
+                            )
+                        } else {
+                            u
+                        }
+                    }
+                }
             }
-            showUserMessage(getApplication<Application>().getString(res))
-            return
         }
         _ui.update { it.copy(showPhotoChooser = true) }
     }
 
     fun dismissPhotoChooser() {
+        stopPhotoSensors()
         _ui.update { it.copy(showPhotoChooser = false) }
     }
 
     fun onCameraPermissionDenied() {
+        stopPhotoSensors()
         _ui.update { it.copy(showPhotoChooser = false) }
         showUserMessage(getApplication<Application>().getString(R.string.ride_photo_camera_denied))
     }
 
     fun cameraCaptureUri(): Uri {
+        val fix = location.latest ?: pendingPhotoFix
+        pendingPhotoFix = fix
+        pendingPhotoBearingDeg = bearingSampler.currentBearingDeg(fix) ?: pendingPhotoBearingDeg
         val app = getApplication<Application>()
         val file = File(app.cacheDir, "camera/capture.jpg")
         file.parentFile?.mkdirs()
@@ -470,92 +593,634 @@ class RideViewModel(app: Application) : AndroidViewModel(app) {
     fun onCameraCaptured(success: Boolean) {
         val file = cameraCaptureFile
         cameraCaptureFile = null
+        val snapshot = capturePhotoSnapshot()
+        bearingSampler.stop()
         if (!success || file == null || !file.isFile || file.length() == 0L) {
+            stopPhotoSensors()
             file?.delete()
             _ui.update { it.copy(showPhotoChooser = false) }
             return
         }
-        ingestDraftFile(file)
+        if (snapshot.fix != null) location.cancelSingleFix()
+        ingestDraftFile(file, snapshot)
     }
 
     fun onPhotoPicked(uri: Uri?) {
+        val snapshot = capturePhotoSnapshot()
+        bearingSampler.stop()
+        _ui.update { it.copy(showPhotoChooser = false) }
         if (uri == null) {
-            _ui.update { it.copy(showPhotoChooser = false) }
+            stopPhotoSensors()
             return
         }
-        ingestDraft(uri)
+        if (snapshot.fix != null) location.cancelSingleFix()
+        ingestDraft(uri, snapshot)
     }
 
     fun discardPhotoDraft() {
-        _ui.value.photoDraftPath?.let { File(it).delete() }
-        _ui.update { it.copy(photoDraftPath = null, showPhotoChooser = false) }
+        stopPhotoSensors()
+        _ui.value.photoDraft?.path?.let { File(it).delete() }
+        _ui.update { it.copy(photoDraft = null, showPhotoChooser = false) }
     }
 
-    fun savePhoto(caption: String) {
-        val draftPath = _ui.value.photoDraftPath ?: return
-        val session = fitSession
-        if (session == null || controller.timer != TimerState.RUNNING) {
-            discardPhotoDraft()
-            showUserMessage(getApplication<Application>().getString(R.string.ride_start_to_photo))
+    /**
+     * Explicit rider opt-in to stamp the phone's current GPS position onto a picked photo
+     * that has no EXIF GPS of its own.
+     */
+    fun useCurrentLocationForPhotoDraft() {
+        val current = _ui.value.photoDraft ?: return
+        val fix = location.latest ?: pendingPhotoFix
+        if (fix != null) {
+            _ui.update { u ->
+                val d = u.photoDraft ?: return@update u
+                if (d.path != current.path) return@update u
+                u.copy(
+                    photoDraft = d.copy(
+                        lat = fix.latitude,
+                        lon = fix.longitude,
+                        accuracyM = fix.accuracyM?.toDouble(),
+                        usingPhoneLocation = true,
+                    ),
+                )
+            }
             return
         }
+        val app = getApplication<Application>()
+        if (!location.hasPermission()) {
+            showUserMessage(app.getString(R.string.ride_photo_no_phone_fix))
+            return
+        }
+        location.requestSingleFix { fresh ->
+            if (fresh != null) {
+                pendingPhotoFix = fresh
+                _ui.update { u ->
+                    val d = u.photoDraft ?: return@update u
+                    if (d.path != current.path) return@update u
+                    u.copy(
+                        photoDraft = d.copy(
+                            lat = fresh.latitude,
+                            lon = fresh.longitude,
+                            accuracyM = fresh.accuracyM?.toDouble(),
+                            usingPhoneLocation = true,
+                        ),
+                    )
+                }
+            } else {
+                showUserMessage(app.getString(R.string.ride_photo_no_phone_fix))
+            }
+        }
+    }
+
+    fun savePhoto(title: String, note: String) {
+        val draft = _ui.value.photoDraft ?: return
+        stopPhotoSensors()
+        val session = if (draft.attachedToRide) fitSession else null
+        val app = getApplication<Application>()
         viewModelScope.launch {
             val saved = withContext(Dispatchers.IO) {
                 runCatching {
-                    val jpeg = File(draftPath).readBytes()
-                    val fix = location.latest
-                    RidePhotoStore.addPreparedJpeg(
-                        fitFile = session.outFile,
-                        jpegBytes = jpeg,
-                        capturedAtMs = System.currentTimeMillis(),
-                        lat = fix?.latitude,
-                        lon = fix?.longitude,
-                        accuracyM = fix?.accuracyM?.toDouble(),
-                        caption = caption,
-                    )
+                    val draftFile = File(draft.path)
+                    if (draft.fromCamera && draft.lat != null && draft.lon != null) {
+                        RideImagePrep.embedMissingExif(
+                            jpegFile = draftFile,
+                            capturedAtMs = draft.capturedAtMs,
+                            lat = draft.lat,
+                            lon = draft.lon,
+                            bearingDeg = draft.bearingDeg,
+                        )
+                    }
+                    val jpeg = draftFile.readBytes()
+                    if (draft.fromCamera && appPrefs.savePhotosToGallery) {
+                        RideImagePrep.saveJpegToGallery(app, jpeg, draft.capturedAtMs)
+                    }
+                    if (session != null) {
+                        RidePhotoStore.addPreparedJpeg(
+                            fitFile = session.outFile,
+                            jpegBytes = jpeg,
+                            capturedAtMs = draft.capturedAtMs,
+                            lat = draft.lat,
+                            lon = draft.lon,
+                            accuracyM = draft.accuracyM,
+                            bearingDeg = draft.bearingDeg,
+                            title = title,
+                            note = note,
+                        )
+                    } else {
+                        RidePhotoStore.addStandaloneJpeg(
+                            context = app,
+                            jpegBytes = jpeg,
+                            capturedAtMs = draft.capturedAtMs,
+                            lat = draft.lat,
+                            lon = draft.lon,
+                            accuracyM = draft.accuracyM,
+                            bearingDeg = draft.bearingDeg,
+                            title = title,
+                            note = note,
+                        )
+                    }
                 }.getOrNull()
             }
-            File(draftPath).delete()
-            _ui.update { it.copy(photoDraftPath = null, ridePhotoCount = RidePhotoStore.count(session.outFile)) }
+            File(draft.path).delete()
+            val sent = withContext(Dispatchers.IO) { ccSentStore.loadAll() }
+            val (totalStandalone, unsentStandalone, sentStandalone) = withContext(Dispatchers.IO) {
+                countStandaloneStatus(app, sent)
+            }
+            val rideCount = session?.outFile?.let { RidePhotoStore.count(it) } ?: _ui.value.ridePhotoCount
+            _ui.update {
+                it.copy(
+                    photoDraft = null,
+                    ridePhotoCount = rideCount,
+                    standalonePhotoCount = totalStandalone,
+                    unsentStandalonePhotoCount = unsentStandalone,
+                    sentStandalonePhotoCount = sentStandalone,
+                    sentRecords = sent,
+                    hasUnsentToShare = computeHasUnsentToShare(it.rides, unsentStandalone, it.lastFitPath, sent),
+                )
+            }
             if (saved == null) {
-                showUserMessage(getApplication<Application>().getString(R.string.ride_photo_failed))
+                showUserMessage(app.getString(R.string.ride_photo_failed))
             } else {
-                showUserMessage(getApplication<Application>().getString(R.string.ride_photo_saved))
+                showUserMessage(app.getString(R.string.ride_photo_saved))
             }
         }
     }
 
     fun openRidePhotos(ride: RideFile) {
+        viewingRideFile = ride.file
         _ui.update {
             it.copy(
                 screen = Screen.RIDE_PHOTOS,
                 viewingPhotos = RidePhotoStore.list(ride.file),
                 viewingRideName = ride.name,
+                viewingRideFileName = ride.file.name,
+                viewingStandalonePhotos = false,
             )
         }
     }
 
+    fun openStandalonePhotos() {
+        viewingRideFile = null
+        val app = getApplication<Application>()
+        _ui.update {
+            it.copy(
+                screen = Screen.RIDE_PHOTOS,
+                viewingPhotos = RidePhotoStore.listStandalone(app),
+                viewingRideName = null,
+                viewingRideFileName = null,
+                viewingStandalonePhotos = true,
+            )
+        }
+    }
+
+    fun updateViewingPhotoMeta(photoId: String, title: String, note: String) {
+        val standalone = _ui.value.viewingStandalonePhotos
+        val rideFile = viewingRideFile
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val updatedList = withContext(Dispatchers.IO) {
+                if (standalone) {
+                    RidePhotoStore.updateStandaloneMeta(app, photoId, title, note)
+                    RidePhotoStore.listStandalone(app)
+                } else if (rideFile != null) {
+                    RidePhotoStore.updatePhotoMeta(rideFile, photoId, title, note)
+                    RidePhotoStore.list(rideFile)
+                } else {
+                    emptyList()
+                }
+            }
+            _ui.update { it.copy(viewingPhotos = updatedList) }
+        }
+    }
+
+    fun deleteViewingPhoto(photoId: String) {
+        val standalone = _ui.value.viewingStandalonePhotos
+        val rideFile = viewingRideFile
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val updatedList = withContext(Dispatchers.IO) {
+                if (standalone) {
+                    ccSentStore.remove(CcSentStore.photoKey(photoId))
+                    RidePhotoStore.deleteStandalonePhoto(app, photoId)
+                    RidePhotoStore.listStandalone(app)
+                } else if (rideFile != null) {
+                    ccSentStore.remove(CcSentStore.ridePhotoKey(rideFile.name, photoId))
+                    RidePhotoStore.deletePhoto(rideFile, photoId)
+                    RidePhotoStore.list(rideFile)
+                } else {
+                    emptyList()
+                }
+            }
+            val sent = withContext(Dispatchers.IO) { ccSentStore.loadAll() }
+            val (totalStandalone, unsentStandalone, sentStandalone) = withContext(Dispatchers.IO) {
+                countStandaloneStatus(app, sent)
+            }
+            _ui.update {
+                it.copy(
+                    viewingPhotos = updatedList,
+                    standalonePhotoCount = totalStandalone,
+                    unsentStandalonePhotoCount = unsentStandalone,
+                    sentStandalonePhotoCount = sentStandalone,
+                    sentRecords = sent,
+                    hasUnsentToShare = computeHasUnsentToShare(it.rides, unsentStandalone, it.lastFitPath, sent),
+                )
+            }
+            loadRides()
+        }
+    }
+
+    fun deleteAllSentStandalonePhotos() {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val remaining = withContext(Dispatchers.IO) {
+                val sent = ccSentStore.loadAll()
+                val all = RidePhotoStore.listStandalone(app)
+                for (photo in all) {
+                    val key = CcSentStore.photoKey(photo.id)
+                    if (sent.containsKey(key)) {
+                        RidePhotoStore.deleteStandalonePhoto(app, photo.id)
+                        ccSentStore.remove(key)
+                    }
+                }
+                RidePhotoStore.listStandalone(app)
+            }
+            val sent = withContext(Dispatchers.IO) { ccSentStore.loadAll() }
+            val (totalStandalone, unsentStandalone, sentStandalone) = withContext(Dispatchers.IO) {
+                countStandaloneStatus(app, sent)
+            }
+            _ui.update { u ->
+                u.copy(
+                    viewingPhotos = if (u.viewingStandalonePhotos) remaining else u.viewingPhotos,
+                    standalonePhotoCount = totalStandalone,
+                    unsentStandalonePhotoCount = unsentStandalone,
+                    sentStandalonePhotoCount = sentStandalone,
+                    sentRecords = sent,
+                    hasUnsentToShare = computeHasUnsentToShare(u.rides, unsentStandalone, u.lastFitPath, sent),
+                )
+            }
+            loadRides()
+        }
+    }
+
     fun closeRidePhotos() {
+        viewingRideFile = null
         _ui.update {
             it.copy(
                 screen = Screen.RIDES,
                 viewingPhotos = emptyList(),
                 viewingRideName = null,
+                viewingRideFileName = null,
+                viewingStandalonePhotos = false,
             )
         }
         loadRides()
     }
 
-    fun shareLastFit(target: RideShareTarget, onReady: (Intent?) -> Unit) =
-        shareRideFile(_ui.value.lastFitPath?.let { File(it) }, target, onReady)
+    fun shareLastFit(target: RideShareTarget, onReady: (Intent?) -> Unit) {
+        val fitFile = _ui.value.lastFitPath?.let { File(it) } ?: run {
+            onReady(null)
+            return
+        }
+        if (target == RideShareTarget.ATLAS) {
+            openSendRideToCc(fitFile, returnScreen = Screen.RIDE)
+            onReady(null)
+        } else {
+            shareRideFile(fitFile, target, onReady)
+        }
+    }
 
-    fun shareRide(ride: RideFile, target: RideShareTarget, onReady: (Intent?) -> Unit) =
-        shareRideFile(ride.file, target, onReady)
+    fun shareRide(ride: RideFile, target: RideShareTarget, onReady: (Intent?) -> Unit) {
+        if (target == RideShareTarget.ATLAS) {
+            openSendRideToCc(ride.file, returnScreen = Screen.RIDES)
+            onReady(null)
+        } else {
+            shareRideFile(ride.file, target, onReady)
+        }
+    }
+
+    fun shareStandalonePhotos(target: RideShareTarget, onReady: (Intent?) -> Unit) {
+        if (target == RideShareTarget.ATLAS) {
+            openSendStandalonePhotosToCc(returnScreen = Screen.RIDES)
+            onReady(null)
+            return
+        }
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val intent = withContext(Dispatchers.IO) {
+                runCatching {
+                    val packed = RideShare.packedStandalonePhotos(app) ?: error("no photos")
+                    buildPackedShareIntent(packed, target)
+                }.getOrNull()
+            }
+            if (intent == null) {
+                showUserMessage(app.getString(R.string.ride_share_failed))
+            }
+            onReady(intent)
+        }
+    }
+
+    fun sharePhoto(photo: RidePhoto, target: RideShareTarget, onReady: (Intent?) -> Unit) {
+        if (target == RideShareTarget.ATLAS) {
+            openSendSinglePhotoToCc(photo, returnScreen = Screen.RIDE_PHOTOS)
+            onReady(null)
+            return
+        }
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val intent = withContext(Dispatchers.IO) {
+                runCatching {
+                    val packed = RideShare.packedSinglePhoto(app, photo)
+                    buildPackedShareIntent(packed, target)
+                }.getOrNull()
+            }
+            if (intent == null) {
+                showUserMessage(app.getString(R.string.ride_share_failed))
+            }
+            onReady(intent)
+        }
+    }
+
+    // --- Cycling Commons OAuth + direct draft upload ---
+
+    fun beginCcSignIn(onAuthUrl: (String) -> Unit) {
+        val inst = instance ?: return
+        val app = getApplication<Application>()
+        val redirectUri = "${app.packageName}://oauth/callback"
+        viewModelScope.launch {
+            val url = withContext(Dispatchers.IO) {
+                runCatching { ccAuth.beginSignIn(inst, redirectUri) }.getOrNull()
+            }
+            if (url != null) {
+                onAuthUrl(url)
+            } else {
+                showUserMessage(app.getString(R.string.ride_share_failed))
+            }
+        }
+    }
+
+    fun handleOAuthCallback(uri: Uri) {
+        val inst = instance ?: return
+        val app = getApplication<Application>()
+        val code = uri.getQueryParameter("code")
+        val state = uri.getQueryParameter("state")
+        val error = uri.getQueryParameter("error")
+        val errorDesc = uri.getQueryParameter("error_description")
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching { ccAuth.completeSignIn(inst, code, state, error, errorDesc) }
+            }
+            res.onSuccess { account ->
+                val who = account.displayName?.let { app.getString(R.string.cc_signed_in_as, it) }
+                    ?: app.getString(R.string.cc_signed_in_generic, inst.instanceName)
+                showUserMessage(who)
+                // Clear any previous AuthRequired error on an open Send screen so the rider can send right away.
+                _ui.update { u ->
+                    val s = u.sendSession
+                    if (s != null && s.result?.error is org.cyclingcommons.scout.cc.CcUploadOutcome.AuthRequired) {
+                        u.copy(sendSession = s.copy(result = null))
+                    } else {
+                        u
+                    }
+                }
+            }.onFailure { err ->
+                showUserMessage(err.message ?: app.getString(R.string.ride_share_failed))
+            }
+        }
+    }
+
+    fun signOutCc() {
+        val inst = instance ?: return
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val revoked = withContext(Dispatchers.IO) { ccAuth.signOut(inst) }
+            showUserMessage(
+                app.getString(
+                    if (revoked) R.string.cc_signed_out_message else R.string.cc_signed_out_revoke_warning,
+                ),
+            )
+        }
+    }
+
+    fun openSendRideToCc(fitFile: File, returnScreen: Screen = Screen.RIDES) {
+        val label = RideFiles.displayName(fitFile)
+        val initial = SendSessionState(
+            sourceKind = SendSourceKind.RIDE,
+            sourceLabel = label,
+            sentKey = CcSentStore.rideKey(fitFile.name),
+            fitFile = fitFile,
+            loading = true,
+            returnScreen = returnScreen,
+        )
+        _ui.update { it.copy(screen = Screen.SEND_TO_CC, sendSession = initial, editingOpenStretch = null) }
+        viewModelScope.launch {
+            val extracted = withContext(Dispatchers.IO) {
+                runCatching {
+                    val server = instance?.let { runCatching { ccDiscovery.resolve(it) }.getOrNull() }
+                    RideDraftExtractor.extractFromRide(
+                        fitFile = fitFile,
+                        maxSegmentPoints = server?.maxSegmentPoints ?: 3000,
+                        maxPhotosPerDraft = server?.maxPhotosPerDraft ?: 6,
+                    )
+                }
+            }
+            _ui.update { u ->
+                val cur = u.sendSession ?: return@update u
+                extracted.fold(
+                    onSuccess = { u.copy(sendSession = cur.copy(loading = false, extracted = it)) },
+                    onFailure = {
+                        u.copy(
+                            sendSession = cur.copy(
+                                loading = false,
+                                loadError = it.message ?: "Could not read ride file.",
+                            ),
+                        )
+                    },
+                )
+            }
+        }
+    }
+
+    fun openSendStandalonePhotosToCc(returnScreen: Screen = Screen.RIDES) {
+        val app = getApplication<Application>()
+        val initial = SendSessionState(
+            sourceKind = SendSourceKind.STANDALONE_PHOTOS,
+            sourceLabel = app.getString(R.string.settings_standalone_photos_title),
+            sentKey = "standalone_photos",
+            loading = true,
+            returnScreen = returnScreen,
+        )
+        _ui.update { it.copy(screen = Screen.SEND_TO_CC, sendSession = initial, editingOpenStretch = null) }
+        viewModelScope.launch {
+            val extracted = withContext(Dispatchers.IO) {
+                val sent = ccSentStore.loadAll()
+                val unsent = RidePhotoStore.listStandalone(app)
+                    .filter { !sent.containsKey(CcSentStore.photoKey(it.id)) }
+                RideDraftExtractor.extractStandalonePhotos(unsent)
+            }
+            _ui.update { u ->
+                val cur = u.sendSession ?: return@update u
+                u.copy(sendSession = cur.copy(loading = false, extracted = extracted))
+            }
+        }
+    }
+
+    fun openSendSinglePhotoToCc(photo: RidePhoto, returnScreen: Screen = Screen.RIDE_PHOTOS) {
+        val app = getApplication<Application>()
+        val label = photo.title.ifBlank { photo.note.ifBlank { app.getString(R.string.cc_photo_only_item) } }
+        val extracted = RideDraftExtractor.extractStandalonePhotos(listOf(photo))
+        val rideFile = if (_ui.value.viewingStandalonePhotos) null else viewingRideFile
+        val sentKey = if (rideFile != null) {
+            CcSentStore.ridePhotoKey(rideFile.name, photo.id)
+        } else {
+            CcSentStore.photoKey(photo.id)
+        }
+        val session = SendSessionState(
+            sourceKind = SendSourceKind.SINGLE_PHOTO,
+            sourceLabel = label,
+            sentKey = sentKey,
+            fitFile = rideFile,
+            singlePhoto = photo,
+            loading = false,
+            extracted = extracted,
+            returnScreen = returnScreen,
+        )
+        _ui.update { it.copy(screen = Screen.SEND_TO_CC, sendSession = session, editingOpenStretch = null) }
+    }
+
+    fun openSurfaceEndPicker(stretch: OpenSurfaceStretch) {
+        _ui.update { it.copy(screen = Screen.SURFACE_END_PICKER, editingOpenStretch = stretch) }
+    }
+
+    fun setSurfaceStretchEnd(stretchId: String, endIndex: Int?) {
+        _ui.update { u ->
+            val session = u.sendSession ?: return@update u
+            val extracted = session.extracted ?: return@update u
+            val updatedStretches = extracted.openStretches.map { s ->
+                if (s.localId == stretchId) s.copy(chosenEndIndex = endIndex) else s
+            }
+            u.copy(
+                screen = Screen.SEND_TO_CC,
+                editingOpenStretch = null,
+                sendSession = session.copy(
+                    extracted = extracted.copy(openStretches = updatedStretches),
+                ),
+            )
+        }
+    }
+
+    fun closeSurfaceEndPicker() {
+        _ui.update { it.copy(screen = Screen.SEND_TO_CC, editingOpenStretch = null) }
+    }
+
+    fun sendCurrentSessionToCc() {
+        val inst = instance ?: return
+        val session = _ui.value.sendSession ?: return
+        val extracted = session.extracted ?: return
+        if (controller.timer == TimerState.RUNNING || session.sending) return
+
+        viewModelScope.launch {
+            val server = withContext(Dispatchers.IO) {
+                runCatching { ccDiscovery.resolve(inst) }.getOrNull()
+            }
+            val drafts = extracted.allDraftsToSend(server?.maxSegmentPoints ?: 3000)
+            if (drafts.isEmpty()) return@launch
+
+            _ui.update { u ->
+                u.copy(
+                    sendSession = u.sendSession?.copy(
+                        sending = true,
+                        result = null,
+                        progress = CcBatchProgress("Starting upload…", 0, drafts.size),
+                    ),
+                )
+            }
+            val result = withContext(Dispatchers.IO) {
+                ccUpload.sendDrafts(inst, drafts) { progress ->
+                    _ui.update { u ->
+                        u.copy(sendSession = u.sendSession?.copy(progress = progress))
+                    }
+                }
+            }
+            if (result.error == null && result.draftsSent > 0) {
+                val webUrl = result.firstWebUrl ?: inst.inboxUrl
+                val now = System.currentTimeMillis()
+                val app = getApplication<Application>()
+                withContext(Dispatchers.IO) {
+                    if (session.sourceKind != SendSourceKind.STANDALONE_PHOTOS) {
+                        ccSentStore.record(
+                            session.sentKey,
+                            SentInboxRecord(
+                                sentAtMs = now,
+                                draftsSent = result.draftsSent,
+                                photosSent = result.photosSent,
+                                webUrl = webUrl,
+                            ),
+                        )
+                    }
+                    for (d in drafts) {
+                        for (p in d.photos) {
+                            val key = when (session.sourceKind) {
+                                SendSourceKind.RIDE -> session.fitFile?.let { CcSentStore.ridePhotoKey(it.name, p.id) }
+                                    ?: CcSentStore.photoKey(p.id)
+                                SendSourceKind.SINGLE_PHOTO -> session.sentKey
+                                SendSourceKind.STANDALONE_PHOTOS -> CcSentStore.photoKey(p.id)
+                            }
+                            ccSentStore.record(key, SentInboxRecord(now, 1, 1, webUrl))
+                        }
+                    }
+                }
+                val sent = withContext(Dispatchers.IO) { ccSentStore.loadAll() }
+                val (totalStandalone, unsentStandalone, sentStandalone) = withContext(Dispatchers.IO) {
+                    countStandaloneStatus(app, sent)
+                }
+                _ui.update { u ->
+                    u.copy(
+                        sentRecords = sent,
+                        standalonePhotoCount = totalStandalone,
+                        unsentStandalonePhotoCount = unsentStandalone,
+                        sentStandalonePhotoCount = sentStandalone,
+                        hasUnsentToShare = computeHasUnsentToShare(u.rides, unsentStandalone, u.lastFitPath, sent),
+                        sendSession = u.sendSession?.copy(sending = false, result = result),
+                    )
+                }
+            } else {
+                _ui.update { u ->
+                    u.copy(sendSession = u.sendSession?.copy(sending = false, result = result))
+                }
+            }
+        }
+    }
+
+    fun exportManualFromSendSession(onReady: (Intent?) -> Unit) {
+        val fit = _ui.value.sendSession?.fitFile
+        if (fit != null) {
+            shareRideFile(fit, RideShareTarget.ATLAS, onReady)
+        } else {
+            onReady(null)
+        }
+    }
+
+    fun closeSendToCc() {
+        val back = _ui.value.sendSession?.returnScreen ?: Screen.RIDES
+        _ui.update {
+            it.copy(
+                screen = back,
+                sendSession = null,
+                editingOpenStretch = null,
+            )
+        }
+        loadRides()
+    }
 
     fun deleteRide(ride: RideFile) {
         val path = ride.file.absolutePath
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { RideFiles.delete(ride) }
+            withContext(Dispatchers.IO) {
+                for (p in RidePhotoStore.list(ride.file)) {
+                    ccSentStore.remove(CcSentStore.ridePhotoKey(ride.file.name, p.id))
+                }
+                ccSentStore.remove(CcSentStore.rideKey(ride.file.name))
+                RideFiles.delete(ride)
+            }
             _ui.update {
                 it.copy(lastFitPath = it.lastFitPath?.takeIf { p -> p != path })
             }
@@ -569,9 +1234,51 @@ class RideViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun loadRides() {
         viewModelScope.launch {
-            val rides = withContext(Dispatchers.IO) { RideFiles.list(getApplication()) }
-            _ui.update { it.copy(rides = rides) }
+            val app = getApplication<Application>()
+            val loaded = withContext(Dispatchers.IO) {
+                val rides = RideFiles.list(app)
+                val sent = ccSentStore.loadAll()
+                val counts = countStandaloneStatus(app, sent)
+                Triple(rides, counts, sent)
+            }
+            val rides = loaded.first
+            val (totalStandalone, unsentStandalone, sentStandalone) = loaded.second
+            val sent = loaded.third
+            _ui.update {
+                it.copy(
+                    rides = rides,
+                    standalonePhotoCount = totalStandalone,
+                    unsentStandalonePhotoCount = unsentStandalone,
+                    sentStandalonePhotoCount = sentStandalone,
+                    sentRecords = sent,
+                    hasUnsentToShare = computeHasUnsentToShare(rides, unsentStandalone, it.lastFitPath, sent),
+                )
+            }
         }
+    }
+
+    private fun countStandaloneStatus(
+        app: Application,
+        sent: Map<String, SentInboxRecord>,
+    ): Triple<Int, Int, Int> {
+        val all = RidePhotoStore.listStandalone(app)
+        val sentCount = all.count { sent.containsKey(CcSentStore.photoKey(it.id)) }
+        return Triple(all.size, all.size - sentCount, sentCount)
+    }
+
+    private fun computeHasUnsentToShare(
+        rides: List<RideFile>,
+        unsentStandaloneCount: Int,
+        lastFitPath: String?,
+        sent: Map<String, SentInboxRecord>,
+    ): Boolean {
+        if (unsentStandaloneCount > 0) return true
+        if (rides.any { !sent.containsKey(CcSentStore.rideKey(it.file.name)) }) return true
+        if (lastFitPath != null) {
+            val lastFileName = File(lastFitPath).name
+            if (!sent.containsKey(CcSentStore.rideKey(lastFileName))) return true
+        }
+        return false
     }
 
     private fun writeSample(nowMs: Long) {
@@ -636,11 +1343,22 @@ class RideViewModel(app: Application) : AndroidViewModel(app) {
             !appPrefs.introSeen -> Screen.INTRO
             else -> Screen.RIDE
         }
+        val sent = ccSentStore.loadAll()
+        val rides = RideFiles.list(app)
+        val (totalStandalone, unsentStandalone, sentStandalone) = countStandaloneStatus(app, sent)
         return RideUiModel(
             screen = screen,
             recovery = recoveryPrompt,
+            savePhotosToGallery = appPrefs.savePhotosToGallery,
+            rides = rides,
+            standalonePhotoCount = totalStandalone,
+            unsentStandalonePhotoCount = unsentStandalone,
+            sentStandalonePhotoCount = sentStandalone,
+            hasUnsentToShare = computeHasUnsentToShare(rides, unsentStandalone, null, sent),
             atlasName = instance?.instanceName,
             atlasReviewUrl = instance?.reviewUrl,
+            ccAccount = ccAuth.account.value,
+            sentRecords = sent,
         )
     }
 
@@ -696,45 +1414,144 @@ class RideViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun ingestDraft(uri: Uri) {
+    private data class PhotoCaptureSnapshot(
+        val capturedAtMs: Long,
+        val fix: LocationFix?,
+        val bearingDeg: Double?,
+        val attachedToRide: Boolean,
+    )
+
+    private fun capturePhotoSnapshot(): PhotoCaptureSnapshot {
+        val fix = location.latest ?: pendingPhotoFix
+        val bearing = bearingSampler.currentBearingDeg(fix) ?: pendingPhotoBearingDeg
+        return PhotoCaptureSnapshot(
+            capturedAtMs = System.currentTimeMillis(),
+            fix = fix,
+            bearingDeg = bearing,
+            attachedToRide = fitSession != null,
+        )
+    }
+
+    private fun stopPhotoSensors() {
+        bearingSampler.stop()
+        location.cancelSingleFix()
+        pendingPhotoFix = null
+        pendingPhotoBearingDeg = null
+    }
+
+    private fun ingestDraft(uri: Uri, snapshot: PhotoCaptureSnapshot) {
         viewModelScope.launch {
-            val draft = withContext(Dispatchers.IO) {
+            val app = getApplication<Application>()
+            val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    writeDraft(RideImagePrep.compressToJpeg(getApplication(), uri))
+                    val tmp = File(app.cacheDir, "camera/pick_${System.nanoTime()}.tmp")
+                    try {
+                        RideImagePrep.copyUriToFile(app, uri, tmp)
+                        val exif = RideImagePrep.readExifMeta(tmp)
+                        val capturedAtMs = exif.capturedAtMs ?: snapshot.capturedAtMs
+                        // Never silently substitute the phone's current GPS/compass for a gallery photo.
+                        val effectiveSnapshot = PhotoCaptureSnapshot(
+                            capturedAtMs = capturedAtMs,
+                            fix = if (exif.lat != null && exif.lon != null) {
+                                LocationFix(
+                                    latitude = exif.lat,
+                                    longitude = exif.lon,
+                                    speedMps = null,
+                                    accuracyM = null,
+                                    timeMs = capturedAtMs,
+                                )
+                            } else {
+                                null
+                            },
+                            bearingDeg = exif.bearingDeg,
+                            attachedToRide = snapshot.attachedToRide,
+                        )
+                        val path = writeDraft(RideImagePrep.prepareJpegForStorage(tmp))
+                        path to effectiveSnapshot
+                    } finally {
+                        tmp.delete()
+                    }
+                }.onFailure { err ->
+                    android.util.Log.w("ScoutPhoto", "Failed to ingest picked photo: $uri", err)
                 }.getOrNull()
             }
-            finishIngest(draft)
+            finishIngest(result?.first, result?.second ?: snapshot.copy(fix = null, bearingDeg = null), fromCamera = false)
         }
     }
 
-    private fun ingestDraftFile(file: File) {
+    private fun ingestDraftFile(file: File, snapshot: PhotoCaptureSnapshot) {
         viewModelScope.launch {
-            val draft = withContext(Dispatchers.IO) {
+            val result = withContext(Dispatchers.IO) {
                 runCatching {
                     try {
-                        writeDraft(RideImagePrep.compressFile(file))
+                        val exif = RideImagePrep.readExifMeta(file)
+                        val capturedAtMs = exif.capturedAtMs ?: snapshot.capturedAtMs
+                        val lat = exif.lat ?: snapshot.fix?.latitude
+                        val lon = exif.lon ?: snapshot.fix?.longitude
+                        val acc = if (exif.lat != null) null else snapshot.fix?.accuracyM
+                        val bearing = exif.bearingDeg ?: snapshot.bearingDeg
+                        RideImagePrep.embedMissingExif(
+                            jpegFile = file,
+                            capturedAtMs = capturedAtMs,
+                            lat = lat,
+                            lon = lon,
+                            bearingDeg = bearing,
+                        )
+                        val effectiveSnapshot = PhotoCaptureSnapshot(
+                            capturedAtMs = capturedAtMs,
+                            fix = if (lat != null && lon != null) {
+                                LocationFix(
+                                    latitude = lat,
+                                    longitude = lon,
+                                    speedMps = snapshot.fix?.speedMps,
+                                    accuracyM = acc,
+                                    timeMs = capturedAtMs,
+                                )
+                            } else {
+                                null
+                            },
+                            bearingDeg = bearing,
+                            attachedToRide = snapshot.attachedToRide,
+                        )
+                        val path = writeDraft(RideImagePrep.prepareJpegForStorage(file))
+                        path to effectiveSnapshot
                     } finally {
                         file.delete()
                     }
+                }.onFailure { err ->
+                    android.util.Log.w("ScoutPhoto", "Failed to ingest camera photo", err)
                 }.getOrNull()
             }
-            finishIngest(draft)
+            finishIngest(result?.first, result?.second ?: snapshot, fromCamera = true)
         }
     }
 
     private fun writeDraft(jpeg: ByteArray): String {
-        val draft = File(getApplication<Application>().cacheDir, "camera/draft.jpg")
-        draft.parentFile?.mkdirs()
+        val dir = File(getApplication<Application>().cacheDir, "camera").apply { mkdirs() }
+        dir.listFiles { f -> f.isFile && f.name.startsWith("draft_") && f.name.endsWith(".jpg") }
+            ?.forEach { it.delete() }
+        val draft = File(dir, "draft_${System.currentTimeMillis()}.jpg")
         draft.writeBytes(jpeg)
         return draft.absolutePath
     }
 
-    private fun finishIngest(draft: String?) {
-        if (draft == null) {
-            _ui.update { it.copy(showPhotoChooser = false, photoDraftPath = null) }
+    private fun finishIngest(draftPath: String?, snapshot: PhotoCaptureSnapshot, fromCamera: Boolean) {
+        if (draftPath == null) {
+            _ui.update { it.copy(showPhotoChooser = false, photoDraft = null) }
             showUserMessage(getApplication<Application>().getString(R.string.ride_photo_failed))
         } else {
-            _ui.update { it.copy(showPhotoChooser = false, photoDraftPath = draft) }
+            val draft = PhotoDraft(
+                path = draftPath,
+                capturedAtMs = snapshot.capturedAtMs,
+                lat = snapshot.fix?.latitude,
+                lon = snapshot.fix?.longitude,
+                accuracyM = snapshot.fix?.accuracyM?.toDouble(),
+                bearingDeg = snapshot.bearingDeg,
+                attachedToRide = snapshot.attachedToRide,
+                fromCamera = fromCamera,
+                usingPhoneLocation = false,
+            )
+            _ui.update { it.copy(showPhotoChooser = false, photoDraft = draft) }
         }
     }
 
@@ -757,7 +1574,14 @@ class RideViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun buildShareIntent(fitFile: File, target: RideShareTarget): Intent {
         val app = getApplication<Application>()
-        val packed = RideShare.packed(app, fitFile)
+        return buildPackedShareIntent(RideShare.packed(app, fitFile), target)
+    }
+
+    private fun buildPackedShareIntent(
+        packed: org.cyclingcommons.scout.recording.PackedRide,
+        target: RideShareTarget,
+    ): Intent {
+        val app = getApplication<Application>()
         if (target == RideShareTarget.ATLAS) {
             val url = instance?.reviewUrl ?: error("no atlas")
             RideShare.copyToDownloads(app, packed)
@@ -777,6 +1601,7 @@ class RideViewModel(app: Application) : AndroidViewModel(app) {
         accessibilityManager?.removeAccessibilityStateChangeListener(accessibilityListener)
         accessibilityManager?.removeTouchExplorationStateChangeListener(touchExplorationListener)
         location.stop()
+        bearingSampler.stop()
         radar.onRideStop()
         feedback.release()
         super.onCleared()
@@ -787,5 +1612,12 @@ class RideViewModel(app: Application) : AndroidViewModel(app) {
         const val ANIMATION_INTERVAL_MS = 250L
         const val KPH_PER_MPS = 3.6f
         const val FEET_PER_METRE = 3.28084f
+
+        fun buildScoutClientHeader(app: Application): String {
+            val version = runCatching {
+                app.packageManager.getPackageInfo(app.packageName, 0).versionName
+            }.getOrNull()?.ifBlank { null } ?: "0.0.0"
+            return "android/$version"
+        }
     }
 }
