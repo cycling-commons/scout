@@ -5,16 +5,16 @@
       "heading": "Recording",
       "body": [
         "Tap Start when you set off. Scout writes a FIT file on this device — no account needed.",
-        "Pause stops GPS and radar to save battery. Stop finishes the file. Open the folder icon on the ride screen to find past rides.",
+        "Pause stops GPS and radar to save battery. Stop finishes the file. Open the share icon on the ride screen to find past rides and standalone photos."
       ]
     },
     {
-      "heading": "Tagging",
+      "heading": "Tagging & photos",
       "body": [
         "Tap a tile to stamp hazards, closures, surfaces and resupply onto your GPS track.",
         "Tap the same tile again within a few seconds to undo.",
         "Surface mode keeps tagging until you tap END on the banner or the END tile.",
-        "While recording, the camera icon adds a photo tagged to your current position. You can type a short note. Photos stay on this device with the ride."
+        "Tap the camera icon anytime — during or outside a ride — to take or pick a photo tagged with your GPS position and compass bearing. You can add or edit a title and short note anytime."
       ]
     },
     {
@@ -25,28 +25,29 @@
       ]
     },
     {
-      "heading": "Your ride file",
+      "heading": "Sending & exporting",
       "body": [
-        "Finished rides stay on this device until you delete them. Open the folder icon (when you are not recording) to share or delete them.",
-        "Share can open Cycling Commons in the browser, or send the FIT (or zip, if you added photos) to another app. Choose or drop the file on the review page. Scout never uploads by itself."
+        "Finished rides and photos stay on this device until you delete them. Open the share icon (when not recording) to send, export, or delete them.",
+        "You can sign in to your configured Atlas instance to send tags, surface stretches, and photos straight to your private Scout inbox — never your full ride file or route. If a surface stretch has no END tap, Scout asks where it ended before sending.",
+        "If you skipped the photo licence checkbox while signing in, Scout will prompt you to open the website once to confirm it, then tap Send again.",
+        "You can also export files manually via Other apps anytime."
       ]
     },
     {
       "heading": "Permissions",
       "body": [
-        "Location (precise): records your GPS track and where each tag lands.",
+        "Location (precise): records your GPS track, tags, and photo coordinates.",
         "Notifications: the ongoing ride indicator while a session is open.",
         "Nearby devices: only for pairing a BLE radar — tagging works without it.",
-        "Camera: only if you take a photo during a ride. Choosing an existing picture uses the system picker.",
+        "Camera: only if you take a photo. Choosing an existing picture uses the system picker.",
         "Change these anytime in Android Settings → Apps → Scout → Permissions."
       ]
     },
     {
       "heading": "Sharing (optional)",
       "body": [
-        "Share can open this instance's review page in the browser, or send the FIT (or zip) to another app.",
-        "Choose or drop the file on the review page. The app cannot publish for you.",
-        "Copy help/help.example.json to help/help.json and edit this section for your instance."
+        "Scout never publishes automatically — drafts land in your private inbox on the configured instance.",
+        "Copy help/help.example.json to help/help.json and .env.example to .env.dev.local to point a fork at your own Atlas instance."
       ],
       "links": [
         {

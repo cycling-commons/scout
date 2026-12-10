@@ -340,7 +340,37 @@ reporting, no network in the recording path.
 
 ---
 
-## 10. Porting checklist
+## 10. Drafts + photos profile (no FIT upload, Cycling Commons reference)
+
+Alongside FIT-upload Atlas servers, phone ports support the **drafts + photos**
+profile ([ATLAS-SERVER §10](ATLAS-SERVER.md#10-drafts--photos-profile-no-fit-upload-cycling-commons-reference))
+used by Cycling Commons (and available to any fork by configuring its own instance
+URL and OAuth `client_id`):
+
+- **No ride file leaves the phone.** The app parses its local FIT to extract tags,
+  surface stretches (thinned to at most `max_segment_points`, default 3000, keeping
+  both ends), and companion or standalone photos.
+- **Scopes:** `tags:create photos:create` via OAuth 2.0 Authorization Code + PKCE
+  (`S256` + `state`, Custom Tab). Instances may include a photo-licence consent
+  checkbox on the OAuth **Allow** screen; if a rider skips it, uploading a photo
+  returns `403 photo_consent_required` with a `url` so the app guides them to
+  confirm the photo licence once on the website and retry.
+- **Upload order:** upload each photo to `POST /v1/photos` (`202 Accepted`), then
+  create each tag, surface stretch, or photo-only draft at `POST /v1/scout/drafts`
+  (`201 Created`) landing in the rider's private **Scout inbox** (date kept, time
+  dropped; deleted after 14 days if unfinished).
+- **Two client screens only** (no category/review form in the app):
+  1. **Send list:** summarises how many tags and photos will be sent and sends them
+     on one deliberate tap, then shows the returned `web_url` once.
+  2. **Set the end:** shown only for a surface stretch that had no `END` tap and no
+     later tag of another type (a later tag of another type ends the stretch at that
+     tag). Displays the line from the stretch start to ride end and asks *"Where did
+     the surface end?"* so the rider taps a point on the line or picks *"It ran to
+     the end"*. Any stretch left open is skipped.
+
+---
+
+## 11. Porting checklist
 
 A new port needs, and needs nothing else:
 

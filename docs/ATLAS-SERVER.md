@@ -340,7 +340,87 @@ written) should implement the same surface for CI.
 
 ---
 
-## 10. Instance policy (not fixed by Scout)
+## 10. Drafts + photos profile (no FIT upload, Cycling Commons reference)
+
+As an alternative to raw FIT uploads, an Atlas instance (such as the reference
+Cycling Commons server) may implement a privacy-stricter profile where the server
+**never receives the FIT file or full GPS route**. Instead, phone clients parse
+their own FIT locally and post raw tags, bounded surface stretches, and photos to
+the rider's private **Scout inbox**, where the rider finishes and submits them on
+the web.
+
+Forks configuring their own server URL (`Android/.env.dev.local` /
+`.env.staging.local`) get this profile automatically via discovery or the standard
+`/oauth/*` + `/v1/*` paths.
+
+### 10.1 Discovery & endpoints
+
+`GET /.well-known/scout-upload.json` exposes:
+
+- `authorization_endpoint` (`/oauth/authorize`), `token_endpoint` (`/oauth/token`),
+  `revocation_endpoint` (`/oauth/revoke`), `userinfo_endpoint` (`/v1/me`)
+- `photo_upload_endpoint` (`/v1/photos`) and `drafts_endpoint` (`/v1/scout/drafts`)
+- `scopes_supported`: `["tags:create", "photos:create"]`
+- `photo_license` (e.g. `CC-BY-SA-4.0`), `max_photo_bytes` (`15728640`),
+  `max_photos_per_draft` (`6`), `max_segment_points` (`3000`)
+
+Device authorization, dynamic registration, and raw FIT upload are **not** offered.
+
+### 10.2 Authentication
+
+- Public-client OAuth 2.0 **Authorization Code + PKCE (`S256`)** with required `state`.
+- Scopes: **`tags:create photos:create`** only (cannot read, edit, or submit drafts).
+- Rotating refresh tokens (30 days); reusing a rotated token invalidates the sign-in.
+- `GET /v1/me` returns `{"id": "u_…", "display_name": "…"}` (no email).
+
+### 10.3 Photo upload (`POST /v1/photos`)
+
+Upload photos first, then reference their ids in a draft:
+
+- `multipart/form-data`: `photo` (JPEG/PNG/WebP/HEIC, ≤ 15 MB), required `lat`/`lon`,
+  optional `bearing_deg` (`0..360`) and `accuracy_m`.
+- Required headers: `Authorization: Bearer`, `Scout-Client: <platform>/<version>`,
+  `Idempotency-Key: <lowercase hex SHA-256 of photo bytes>`.
+- Returns **`202 Accepted`** `{"id": "…", "status": "pending_scan"}` (`409` returns the
+  existing id). Unreferenced photos expire after 7 days; photos named by a draft
+  wait with that draft (14 days).
+
+### 10.4 Draft upload (`POST /v1/scout/drafts`)
+
+`application/json` (≤ 128 KB), one draft per request, `Idempotency-Key` = SHA-256 of body:
+
+- **Point tag:** `tag` (`resupply`, `closure`, `notice`, `scenery`, `other`), optional
+  `detail`, required `lat`/`lon`, optional `at` (server keeps date only), optional
+  one-line `note` (≤ 200 chars), optional `photo_ids` (≤ 6).
+- **Surface stretch:** `tag: "surface"`, required `detail` (`1` asphalt, `2` concrete,
+  `3` paving stones, `4` sett, `5` cobblestone, `6` gravel, `7` ground, `8` sand),
+  `lat`/`lon` at start, and required `segment: { "a": [lon, lat], "b": [lon, lat], "line": [[lon, lat], …] }`
+  with 2–3000 points (no length limit; client thins longer stretches while keeping both ends).
+- **Photo-only draft:** no `tag`; required `lat`/`lon` and `photo_ids`; optional `at`,
+  `title` (≤ 120 chars), `description` (≤ 300 chars).
+- Keys `track`, `points`, `trkpt`, `polyline`, `records`, `route`, `coordinates`,
+  `gpx`, `fit` are refused with **`422 track_not_accepted`**. Any other unknown key is
+  refused with **`422 invalid_field`**.
+- Returns **`201 Created`** `{"id": "<uuid>", "status": "draft", "web_url": "…/scout/inbox#d-<uuid>"}`.
+  Unfinished drafts expire after 14 days.
+- Additional errors: `403 photo_consent_required` (body includes `url` for the rider
+  to accept the photo licence once on the web — instances may also include a photo
+  licence checkbox on the OAuth **Allow** page so most riders confirm once at
+  sign-in, keeping `403 photo_consent_required` as the fallback if left unticked)
+  and `503 in_progress` with `Retry-After` (when the same `Idempotency-Key` is
+  still being handled).
+
+### 10.5 Optional staging HTTP Basic Auth
+
+If a staging instance sits behind an HTTP password (Basic Auth), the `Authorization`
+header carries `Basic <base64 user:password>` on every request, and authenticated
+calls pass the OAuth access token in `X-Scout-Token: <access token>` (without a
+`Bearer ` prefix). Production instances use standard `Authorization: Bearer <token>`
+only and never bundle staging credentials.
+
+---
+
+## 11. Instance policy (not fixed by Scout)
 
 These are server decisions; clients do not need updates when they change:
 

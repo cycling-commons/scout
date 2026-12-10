@@ -6,6 +6,7 @@ iOS port of Scout. Follow the shared contracts:
 - [Data format](../docs/DATA-FORMAT.md)
 - [Ride bundle](../docs/SCOUT-BUNDLE.md)
 - [Sharing](../docs/SHARING.md)
+- [Atlas server protocol](../docs/ATLAS-SERVER.md)
 
 ## Quick start
 
@@ -27,12 +28,13 @@ iOS port of Scout. Follow the shared contracts:
 
 | Path | Role |
 | --- | --- |
+| `Scout/CC/` | Atlas server discovery, OAuth 2.0 PKCE + Keychain tokens, direct draft/photo upload, FIT draft extractor, sent ledger |
 | `Scout/Domain/` | Pure Swift: codes, queue, undo tallies, pickers, radar decode / vehicle mirror |
-| `Scout/Fit/` | Original FIT encoder (SPEC sample fields only) |
-| `Scout/Recording/` | FIT session, ride files, photo sidecar, zip share, recovery |
-| `Scout/Sensors/` | Core Location + BLE radar |
-| `Scout/UI/` | SwiftUI screens |
-| `ScoutTests/` | Domain, FIT, bundle, decoder tests |
+| `Scout/Fit/` | Original FIT encoder & local FIT reader (SPEC sample fields only) |
+| `Scout/Recording/` | FIT session, ride files, ride & standalone photo sidecars, zip share, recovery |
+| `Scout/Sensors/` | Core Location (GPS + compass heading) & BLE radar |
+| `Scout/UI/` | SwiftUI screens (ride, rides & photos, send to inbox, surface end picker, settings, help, intro) |
+| `ScoutTests/` | Domain, FIT, bundle, photo, CC protocol, and decoder tests |
 
 ## Versioning
 
@@ -51,5 +53,6 @@ commit **`iphone/vX.Y.Z`** (see root [README — Release tags](../README.md#rele
 - [x] Ride session, tag grid/pickers, domain tests
 - [x] GPS + FIT writer
 - [x] BLE radar (Varia V1 + Magene L508)
-- [x] Settings, export, photos / Scout zip bundle
-- [ ] Device + field battery pass (needs a Mac and a phone)
+- [x] Settings, export, photos (in-ride & standalone with bearing/title/note) / Scout zip bundle
+- [x] Direct Atlas OAuth 2.0 PKCE sign-in, Send list, and interactive surface-end picker
+- [ ] Xcode build + device & field battery pass (needs a Mac and an iPhone)

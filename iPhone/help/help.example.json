@@ -5,16 +5,16 @@
       "heading": "Recording",
       "body": [
         "Tap Start when you set off. Scout writes a FIT file on this device — no account needed.",
-        "Pause stops GPS and radar to save battery. Stop finishes the file. Open the folder icon on the ride screen to find past rides."
+        "Pause stops GPS and radar to save battery. Stop finishes the file. Tap the share icon on the ride screen to find past rides and standalone photos."
       ]
     },
     {
-      "heading": "Tagging",
+      "heading": "Tagging & photos",
       "body": [
         "Tap a tile to stamp hazards, closures, surfaces and resupply onto your GPS track.",
         "Tap the same tile again within a few seconds to undo.",
-        "Surface mode keeps tagging until you tap END on the banner or the END tile.",
-        "While recording, the camera icon adds a photo tagged to your current position. You can type a short note. Photos stay on this device with the ride."
+        "Surface mode keeps tagging until you tap END on the banner or the END tile. If you forget to tap END, Scout lets you mark where it ended on a map before sending.",
+        "Tap the camera icon anytime — during a ride or standalone — to take or pick a photo with GPS, compass bearing, title, and a short note."
       ]
     },
     {
@@ -26,27 +26,27 @@
       ]
     },
     {
-      "heading": "Your ride file",
+      "heading": "Your files",
       "body": [
-        "Finished rides stay on this device until you delete them. Open the folder icon (when you are not recording) to share or delete them.",
-        "Share can open Cycling Commons in the browser, or send the FIT (or zip, if you added photos) to another app. Choose or drop the file on the review page. Scout never uploads by itself."
+        "Finished rides and photos stay on this device until you delete them. Tap the share icon (when you are not recording) to view, edit, share, or delete them.",
+        "Nothing leaves your phone until you choose to send tags and photos to your configured Atlas inbox or export a FIT/zip to another app."
       ]
     },
     {
       "heading": "Permissions",
       "body": [
-        "Location: records your GPS track and where each tag lands. Recording can continue in the background while a ride is open.",
+        "Location: records your GPS track and where each tag or photo lands. Recording can continue in the background while a ride is open.",
         "Bluetooth: only for pairing a BLE radar — tagging works without it.",
-        "Camera: only if you take a photo during a ride. Choosing an existing picture uses the system picker.",
+        "Camera: only if you take a photo. Choosing an existing picture uses the system picker and does not need camera permission.",
         "Change these anytime in iPhone Settings → Scout."
       ]
     },
     {
       "heading": "Sharing (optional)",
       "body": [
-        "Share can open this instance's review page in the browser, or send the FIT (or zip) to another app.",
-        "Choose or drop the file on the review page. The app cannot publish for you.",
-        "Copy help/help.example.json to help/help.json and edit this section for your instance."
+        "If an Atlas server is configured, you can sign in with your account and send only your tags and photos straight to your private Scout inbox — never your full ride file or route.",
+        "If you skipped the photo licence checkbox when allowing Scout, confirm the licence once on the website when prompted and tap Retry.",
+        "You can always export the FIT or zip to another app instead. Copy help/help.example.json to help/help.json and edit this section for your instance."
       ],
       "links": [
         {

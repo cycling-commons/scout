@@ -1,93 +1,118 @@
 # Scout — Google Play Data safety form
 
 Use this when filling in **Play Console → App content → Data safety**.
-Scout v1 records **locally only** — no account, no ads, no analytics SDKs, no
-required network in the recording path.
+This document is written for any Scout build or fork; replace `<your-instance>`
+with your own Atlas host (for the official Cycling Commons build,
+`https://cyclingcommons.org`).
+
+Scout records **locally first** — no mandatory account, no ads, no analytics SDKs,
+and no network in the recording path. Riders may **optionally** sign in to the
+configured Atlas instance and send selected tags, surface stretches, and photos to
+their private Scout inbox over HTTPS. The full FIT file and GPS route are **never**
+uploaded automatically or via direct send.
 
 | Related doc | Role |
 | --- | --- |
 | [PERMISSIONS.md](PERMISSIONS.md) | What each Android permission is for |
 | [TECHNICAL.md](TECHNICAL.md) §9–10 | FIT payload, declared permissions |
 | [LEGAL.md](LEGAL.md) | In-app safety / policy copy (`legal.json`) |
+| [SHARING.md](../../docs/SHARING.md) | Optional sign-in and draft/photo upload contract |
 | [SPEC.md](../../docs/SPEC.md) §2.4 | Product privacy principles |
 
-**Privacy policy URL (store listing + form):** `https://cyclingcommons.org/privacy`
+**Privacy policy URL (store listing + form):** `https://<your-instance>/privacy`
+(official build: `https://cyclingcommons.org/privacy`)
 
 ---
 
 ## Quick answers
 
-| Question | Scout v1 answer |
+| Question | Scout answer |
 | --- | --- |
-| Does your app collect or share user data? | **Yes — collects** (on device). **Does not share** with the developer or third parties automatically. |
-| Is all data encrypted in transit? | **N/A** — Scout does not send ride data to Cycling Commons servers. User-initiated share uses the system share sheet (HTTPS depends on the recipient app). |
-| Can users request data deletion? | **Yes** — delete individual rides in Settings, or uninstall the app (all local data removed). No server-side account data. |
+| Does your app collect or share user data? | **Yes — collects** (locally on device, and optionally sent to the configured Atlas instance when the rider taps **Send**). **Does not share** with third parties, advertisers, or analytics providers. |
+| Is all data encrypted in transit? | **Yes** — all optional sign-in and draft/photo uploads use HTTPS (TLS). |
+| Can users request data deletion? | **Yes** — delete rides/photos locally in-app, uninstall to remove all local data, sign out / revoke app access, and delete account/inbox drafts on `<your-instance>` (provide your instance's account-deletion URL in Play Console). |
 | Independent security review? | **No** (unless you opt in separately). |
 | Families / Designed for children? | **No** — general cycling app; not directed at children. |
-| Account required? | **No** |
+| Account required? | **No** — recording, tagging, photos, and local export work without an account. |
 
 ---
 
 ## Data types to declare
 
 Play groups answers into **Collected**, **Shared**, and **Processed ephemerally**.
-For Scout, everything below is **collected** and stored **on the device** until
-the user deletes it or uninstalls. Nothing is **shared** with you (the developer)
-or ad/analytics partners.
+For Scout, recording data stays on the device; only the items a rider explicitly
+chooses to **Send** leave the phone to the configured Atlas instance. Nothing is
+**shared** with ad networks, data brokers, or analytics SDKs.
 
 ### 1. Location — **Collected**
 
 | Field | Answer |
 | --- | --- |
 | Collected? | **Yes** |
-| Shared? | **No** (not sent to developer; user may share a FIT file manually) |
-| Required or optional? | **Required** for recording rides with usable tag coordinates |
+| Shared? | **No** |
+| Required or optional? | **Required** for recording rides with usable tag coordinates (optional for standalone photos) |
 | Purpose | **App functionality** |
-| Ephemeral? | **No** — written into the FIT file on device |
+| Ephemeral? | **No** — written into local FIT/photo sidecars, and tag/stretch/photo coordinates are sent when the rider taps **Send** |
 
 **What:** GPS latitude/longitude (and speed when available) while a ride is
-**RUNNING**. Only while recording; updates stop on Pause/Stop.
+**RUNNING**, plus a one-shot GPS fix when taking a standalone photo. When sending
+to an Atlas inbox, only individual tag coordinates, bounded surface stretch lines,
+and photo coordinates are transmitted — never the full ride trace.
 
-**What is NOT collected:** background “all the time” location, coarse-only mode
-as a product feature (precise location is needed), geofencing, or location for ads.
-
----
-
-### 2. Files and docs — **Collected**
-
-| Field | Answer |
-| --- | --- |
-| Collected? | **Yes** |
-| Shared? | **No** (unless user uses Share) |
-| Purpose | **App functionality** |
-
-**What:** FIT ride files in app-private storage (`files/rides/…`), containing:
-
-- Timestamps  
-- Latitude / longitude  
-- Speed (when available)  
-- Scout tag codes (POI type/detail, optional radar fields)
-
-Optional photos you add during a ride (plus captions and the GPS stamp at save) live in a sidecar folder next to that FIT — not inside the FIT. Delete a ride to remove both.
+**What is NOT collected:** background “all the time” location, geofencing, or
+location for ads/analytics.
 
 ---
 
-### 3. Photos / videos — **Collected** (optional, rider-initiated)
+### 2. Photos / videos — **Collected** (optional, rider-initiated)
 
 | Field | Answer |
 | --- | --- |
-| Collected? | **Yes** (only if the rider adds a photo) |
-| Shared? | **No** (unless the rider uses Share) |
+| Collected? | **Yes** (only if the rider takes or picks a photo) |
+| Shared? | **No** |
 | Required or optional? | **Optional** |
 | Purpose | **App functionality** |
 
-**What:** JPEGs the rider takes or picks while a ride is RUNNING, stored in app-private storage with an optional caption and the GPS fix at save. Not uploaded automatically.
+**What:** JPEGs the rider takes or picks (during or outside a ride), stored in
+app-private storage with optional title, short note, GPS fix, and compass bearing.
+Uploaded to the configured Atlas instance only when the rider explicitly taps
+**Send** (server strips EXIF).
 
-**What is NOT collected:** the camera roll as a whole, contacts, or unrelated files. The system photo picker grants one-shot access to the chosen image.
+**What is NOT collected:** the camera roll as a whole, contacts, or unrelated
+files. Gallery picks use the Android system photo picker (one-shot access).
 
 ---
 
-### 4. App activity — **Collected** (in-app events only)
+### 3. Personal info — **Collected** (optional sign-in only)
+
+| Field | Answer |
+| --- | --- |
+| Subtypes | **User IDs** and **Name** (display name returned by `GET /v1/me`) |
+| Collected? | **Yes** (only if the rider signs in to the configured Atlas instance) |
+| Shared? | **No** |
+| Required or optional? | **Optional** |
+| Purpose | **Account management** / **App functionality** |
+
+**What:** OAuth 2.0 PKCE sign-in stores encrypted tokens (Android Keystore) plus
+the account's `id` and `display_name` so Scout can show who is signed in and send
+drafts to their private inbox. Scout does not request or store the rider's email.
+
+---
+
+### 4. Files and docs — **Collected** (on device)
+
+| Field | Answer |
+| --- | --- |
+| Collected? | **Yes** (stored on device in `files/rides/` and `files/photos/`) |
+| Shared? | **No** (unless user explicitly uses system Share) |
+| Purpose | **App functionality** |
+
+**What:** FIT ride files and companion photo/metadata sidecars stored in
+app-private storage until the rider deletes them.
+
+---
+
+### 5. App activity — **Collected** (in-app ride tags only)
 
 | Field | Answer |
 | --- | --- |
@@ -95,16 +120,13 @@ Optional photos you add during a ride (plus captions and the GPS stamp at save) 
 | Shared? | **No** |
 | Purpose | **App functionality** |
 
-**What:** Tag taps, undo/confirm events, and optional rear-radar sample values
-encoded into the FIT file as developer fields. This is ride logging, not
-behavioral analytics.
-
-**What is NOT collected:** page views sent to a server, crash reporting SDK
-events, advertising IDs, or funnel analytics.
+**What:** Tag taps, surface stretches, and optional rear-radar observations
+recorded into local FIT files (and raw tag/stretch drafts when the rider taps
+**Send**). Not behavioral analytics or page-view tracking.
 
 ---
 
-### 5. Device or other IDs — **Collected** (optional radar pairing)
+### 6. Device or other IDs — **Collected** (optional radar pairing)
 
 | Field | Answer |
 | --- | --- |
@@ -113,9 +135,8 @@ events, advertising IDs, or funnel analytics.
 | Required or optional? | **Optional** |
 | Purpose | **App functionality** |
 
-**What:** Bluetooth MAC address (and sometimes advertised device name) of the
-user’s saved rear radar, stored in app preferences so Scout can reconnect on the
-next ride.
+**What:** Bluetooth MAC address (and advertised name) of the rider's saved rear
+radar, stored locally so Scout can reconnect on the next ride.
 
 **What is NOT collected:** advertising ID, IMEI, or analytics device IDs.
 
@@ -123,82 +144,37 @@ next ride.
 
 ## Data types you can skip
 
-Declare **No** for these unless you add them in a future version:
+Declare **No** for these unless your fork adds them:
 
 | Category | Why skip |
 | --- | --- |
-| Personal info (name, email, address) | No account |
+| Email address / phone / physical address | Not requested by Scout (`GET /v1/me` returns `id` and `display_name` only) |
 | Financial info | No payments in app |
-| Health & fitness (Google’s HR/calories categories) | Scout does not read HR or body sensors |
-| Messages | None |
-| Audio | None |
-| Calendar / contacts | None |
-| Web browsing | None |
-| Search history | None |
-| Installed apps | None |
-| Diagnostics / crash logs to developer | No crash SDK in v1 |
+| Health & fitness (HR/calories) | Scout does not read HR or body sensors |
+| Messages / Audio / Calendar / Contacts | None |
+| Web browsing / Search history / Installed apps | None |
+| Diagnostics / crash logs to developer | No crash or analytics SDK |
 | Advertising ID | None |
 
 ---
 
 ## Security practices
 
-| Practice | Scout v1 |
+| Practice | Scout |
 | --- | --- |
-| Data encrypted in transit (to your servers) | **Not applicable** — no upload |
-| Data encrypted at rest | **Device-level** (Android full-disk encryption). FIT files live in app-private storage. |
-| Users can request deletion | **Yes** — per-ride delete + uninstall |
-| `android:allowBackup` | **`false`** — ride files are not auto-backed up to Google |
-
----
-
-## Step-by-step (Play Console UI)
-
-1. **Overview**  
-   - “Does your app collect or share any of the required user data types?” → **Yes**  
-   - “Is all of your app’s user data encrypted in transit?” → **No** or **N/A**  
-     (explain in store listing / policy: data stays on device; share is user-initiated)  
-   - “Do you provide a way for users to request that their data is deleted?” → **Yes**
-
-2. **Data types** — add the sections above (Location, Files, Photos, App activity,
-   Device IDs). For each:
-   - **Collected:** Yes  
-   - **Shared:** No  
-   - **Processed ephemerally:** No  
-   - **Required:** Location + files + app activity = required for core recording;
-     photos = optional; device IDs = optional (radar only)  
-   - **Purpose:** App functionality only (not advertising, not analytics)
-
-3. **Account deletion**  
-   - No online account → state that deletion is via in-app ride delete or
-     uninstall; link privacy policy.
-
-4. **Preview** — generated text should mention location and files stored on
-   device for ride logging; no third-party sharing.
+| Data encrypted in transit | **Yes** — HTTPS (TLS) for discovery, OAuth, and draft/photo uploads |
+| Data encrypted at rest | OAuth tokens encrypted with **Android Keystore (AES-256-GCM)**; ride/photo files in app-private storage under Android full-disk encryption |
+| Users can request deletion | **Yes** — in-app delete + uninstall + OAuth sign-out/revoke + account deletion URL on `<your-instance>` |
+| `android:allowBackup` | **`false`** — rides, photos, and tokens are not auto-backed up to Google |
 
 ---
 
 ## Store listing alignment
 
-Keep these consistent with the form and [PERMISSIONS.md](PERMISSIONS.md):
+Keep your Play listing consistent with this form and [PERMISSIONS.md](PERMISSIONS.md):
 
-- **Short description:** ride logger with optional rear radar; local-only.  
-- **Full description:** mention GPS while recording, optional Bluetooth radar,
-  FIT export/share is user-initiated, no account.  
-- **Privacy policy:** `https://cyclingcommons.org/privacy`  
-- **Permissions justification** (if asked): location for ride track and tags;
-  nearby devices / Bluetooth for optional radar pairing; notifications for the
-  recording foreground service only; camera only when the rider takes an in-ride
-  photo (gallery pick uses the system picker).
-
----
-
-## When to update this doc
-
-Revisit before each Play release if you add:
-
-- Crash reporting, analytics, or ads  
-- Cloud sync / accounts  
-- Automatic upload of rides  
-- New sensors (HR, power, etc.)  
-- Backup or export to your servers
+- **Privacy policy:** `https://<your-instance>/privacy` (must explicitly name your Scout app, explain optional sign-in and tag/photo uploads, retention periods, and deletion).
+- **Account deletion URL:** point to your instance's account/data deletion page.
+- **App access:** explain that recording works without sign-in; optionally include a demo test account so Play reviewers can verify the Sign-in → Send flow.
+- **Foreground service (`FOREGROUND_SERVICE_LOCATION`):** provide a short (~15 s) screen recording showing ride recording starting and the ongoing recording notification.
+- **Fork note:** if your fork disables direct upload (no server configured), you can omit **Personal info** and mark uploads as local-only.

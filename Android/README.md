@@ -13,18 +13,19 @@ Phone port of Scout.
 | Doc | Role |
 | --- | --- |
 | [Product spec](../docs/SPEC.md) | Behaviour, timings, radar policy, battery principles |
-| [Sharing contract](../docs/SHARING.md) | Optional upload to Atlas (specified; not yet in app) |
-| [Atlas server spec](../docs/ATLAS-SERVER.md) | Backend requirements for ride ingest |
+| [Sharing contract](../docs/SHARING.md) | Optional OAuth sign-in & direct tag/photo upload to an Atlas inbox |
+| [Atlas server spec](../docs/ATLAS-SERVER.md) | Backend requirements for ride/draft ingest |
 | [Customization](../docs/CUSTOMIZATION.md) | Help JSON, instance URL, fork setup |
 | [Data format](../docs/DATA-FORMAT.md) | On-disk channels & parser rules |
 | [Technical platform spec](docs/TECHNICAL.md) | Android stack, modules, sensors, FIT, phases |
 | [Setup](docs/SETUP.md) | Install Android Studio, SDK, run on device/emulator |
 | [Permissions](docs/PERMISSIONS.md) | What the system permission dialogs mean |
+| [Play Data safety](docs/PLAY-DATA-SAFETY.md) | Google Play Console Data safety form answers |
 | [Testing](docs/TESTING.md) | Unit, FIT, device, field, and battery test plan |
 | [Roadmap](docs/ROADMAP.md) | Post–P6 ideas (ride recovery, sharing, …) |
 | [Legal overlay](help/README.md#files) | Safety / policy JSON template (`legal.example.json` → `legal.json`) |
-| [Help content](help/README.md) | In-app help JSON template and instance override |
-| `.env.example` | Atlas instance URL template (override: `.env.dev.local`, gitignored) |
+| [Help content](help/README.md) | In-app help JSON template (`help.example.json` → `help.json`) |
+| `.env.example` | Instance URL & OAuth client ID template (overrides: `.env.dev.local` for debug/release, `.env.staging.local` for the `staging` variant — both gitignored) |
 
 ## Layout
 
@@ -55,3 +56,4 @@ Phone port of Scout.
 - [x] P4 — ANT+ + battery hygiene / measure checklist
 - [x] P5 — settings / export polish
 - [x] P6 — battery pass (demand-driven loop, streaming FIT writer), brand design system, light/dark
+- [x] Photos (in-ride & standalone with GPS + compass bearing, title, short note) + optional OAuth 2.0 PKCE sign-in and direct draft/photo upload to Scout inbox (`Send list` + `Set the end` map) + side-by-side `staging` build variant
