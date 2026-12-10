@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import AVFoundation
 import PhotosUI
 import SwiftUI
 import UIKit
@@ -12,10 +13,10 @@ struct ScoutRideScreen: View {
     var onOpenLink: (String) -> Void
     var onSharePacked: (PackedRide, RideShareTarget) -> Void
 
-    @State private var showShare = false
     @State private var confirmStop = false
     @State private var showCamera = false
-    @State private var caption = ""
+    @State private var photoTitle = ""
+    @State private var photoNote = ""
     @Environment(\.scoutColors) private var colors
 
     var body: some View {
@@ -65,10 +66,19 @@ struct ScoutRideScreen: View {
         .overlay {
             if ui.showPhotoChooser {
                 PhotoChooserOverlay(
-                    onTake: { showCamera = true },
+                    standalone: scout.timer == .idle,
+                    onTake: {
+                        let status = AVCaptureDevice.authorizationStatus(for: .video)
+                        if status == .denied || status == .restricted {
+                            model.onCameraPermissionDenied()
+                        } else {
+                            model.snapshotSensorsBeforeCamera()
+                            showCamera = true
+                        }
+                    },
                     onPickedData: { data in
                         model.dismissPhotoChooser()
-                        model.ingestPhotoData(data)
+                        model.ingestPhotoData(data, fromCamera: false)
                     },
                     onDismiss: model.dismissPhotoChooser
                 )
@@ -78,56 +88,52 @@ struct ScoutRideScreen: View {
             CameraPicker { data in
                 showCamera = false
                 model.dismissPhotoChooser()
-                if let data { model.ingestPhotoData(data) }
+                if let data { model.ingestPhotoData(data, fromCamera: true) }
             }
         }
         .sheet(isPresented: Binding(
-            get: { ui.photoDraftPath != nil },
-            set: { if !$0 { model.discardPhotoDraft() } }
+            get: { ui.photoDraft != nil },
+            set: {
+                if !$0 {
+                    photoTitle = ""
+                    photoNote = ""
+                    model.discardPhotoDraft()
+                }
+            }
         )) {
-            if let path = ui.photoDraftPath {
-                PhotoCaptionSheet(
-                    draftPath: path,
-                    caption: $caption,
+            if let draft = ui.photoDraft {
+                PhotoDetailsSheet(
+                    draft: draft,
+                    title: $photoTitle,
+                    note: $photoNote,
+                    onUseCurrentLocation: model.useCurrentLocationForPhotoDraft,
                     onSave: {
-                        model.savePhoto(caption: caption)
-                        caption = ""
+                        model.savePhoto(title: photoTitle, note: photoNote)
+                        photoTitle = ""
+                        photoNote = ""
                     },
                     onDiscard: {
-                        caption = ""
+                        photoTitle = ""
+                        photoNote = ""
                         model.discardPhotoDraft()
                     }
                 )
             }
         }
-        .alert(L10n.shareRideTitle, isPresented: $showShare) {
-            if let name = ui.atlasName {
-                Button(name) {
-                    Task {
-                        if let packed = await model.shareLastFit(.atlas) {
-                            onSharePacked(packed, .atlas)
-                        }
-                    }
-                }
-            }
-            Button(L10n.shareOtherApps) {
-                Task {
-                    if let packed = await model.shareLastFit(.file) {
-                        onSharePacked(packed, .file)
-                    }
-                }
-            }
-            Button(L10n.rideActionCancel, role: .cancel) {}
-        } message: {
-            if let name = ui.atlasName {
-                Text(String(format: L10n.shareRideHint, name))
-            }
-        }
         .overlay(alignment: .bottom) {
             if let message = ui.userMessage {
+                let snackAction: String? = {
+                    if message == L10n.rideStartToTag && scout.timer == .idle {
+                        return L10n.rideActionStart
+                    }
+                    if message == L10n.rideResumeToTag && scout.timer == .paused {
+                        return L10n.rideActionResume
+                    }
+                    return nil
+                }()
                 Snackbar(
                     message: message,
-                    action: scout.timer == .idle ? L10n.rideActionStart : scout.timer == .paused ? L10n.rideActionResume : nil
+                    action: snackAction
                 ) {
                     switch scout.timer {
                     case .idle: model.startRide()
@@ -163,20 +169,13 @@ struct ScoutRideScreen: View {
                     dotColor: scout.timer == .running ? colors.recording : colors.brand
                 )
                 if scout.timer != .running {
-                    IconBtn(system: "folder", label: L10n.rideActionRides, action: model.openRides)
-                }
-                if scout.timer == .idle, ui.lastFitPath != nil {
-                    IconBtn(system: "square.and.arrow.up", label: L10n.rideActionShare) {
-                        if ui.atlasReviewUrl != nil, ui.atlasName != nil {
-                            showShare = true
-                        } else {
-                            Task {
-                                if let packed = await model.shareLastFit(.file) {
-                                    onSharePacked(packed, .file)
-                                }
-                            }
-                        }
-                    }
+                    let hasItems = ui.lastFitPath != nil || ui.standalonePhotoCount > 0
+                    IconBtn(
+                        system: "square.and.arrow.up",
+                        label: L10n.rideActionShare,
+                        tint: hasItems ? colors.brand : nil,
+                        action: model.openRides
+                    )
                 }
                 IconBtn(system: "questionmark.circle", label: L10n.rideActionHelp) {
                     model.openHelp(returnTo: .ride)
@@ -191,16 +190,14 @@ struct ScoutRideScreen: View {
                 }
                 .padding(.horizontal, ScoutSpacing.lg)
                 .padding(.vertical, ScoutSpacing.sm)
-                if scout.timer == .running {
-                    Button(action: model.openPhotoChooser) {
-                        Image(systemName: "camera.fill")
-                            .font(.system(size: 22))
-                            .foregroundStyle(colors.textPrimary)
-                            .frame(width: 52, height: 52)
-                    }
-                    .offset(x: 28, y: 5)
-                    .accessibilityLabel(L10n.rideActionPhoto)
+                Button(action: model.openPhotoChooser) {
+                    Image(systemName: "camera.fill")
+                        .font(.system(size: 22))
+                        .foregroundStyle(colors.textPrimary)
+                        .frame(width: 52, height: 52)
                 }
+                .offset(x: 28, y: 5)
+                .accessibilityLabel(L10n.rideActionPhoto)
             }
             .background(colors.surface, in: RoundedRectangle(cornerRadius: ScoutDimens.cardCorner))
             Text(statusLine)
@@ -209,7 +206,9 @@ struct ScoutRideScreen: View {
                 .lineLimit(1)
                 .padding(.horizontal, ScoutSpacing.xs)
                 .onTapGesture {
-                    if scout.timer == .idle, ui.lastFitPath != nil { model.openRides() }
+                    if scout.timer == .idle, (ui.lastFitPath != nil || ui.standalonePhotoCount > 0) {
+                        model.openRides()
+                    }
                 }
         }
     }
@@ -221,6 +220,9 @@ struct ScoutRideScreen: View {
         if ui.scout.timer != .idle { return L10n.rideWaitingForFix }
         if let path = ui.lastFitPath {
             return String(format: L10n.rideLastFile, RideFiles.displayName(URL(fileURLWithPath: path)))
+        }
+        if ui.standalonePhotoCount > 0 {
+            return L10n.standalonePhotoStatus(ui.standalonePhotoCount)
         }
         return L10n.rideWaitingForFix
     }
@@ -250,6 +252,7 @@ struct ScoutRideScreen: View {
 private struct IconBtn: View {
     var system: String
     var label: String
+    var tint: Color? = nil
     var action: () -> Void
     @Environment(\.scoutColors) private var colors
 
@@ -257,7 +260,7 @@ private struct IconBtn: View {
         Button(action: action) {
             Image(systemName: system)
                 .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(colors.textSecondary)
+                .foregroundStyle(tint ?? colors.textSecondary)
                 .frame(width: 40, height: 40)
         }
         .accessibilityLabel(label)
@@ -517,6 +520,7 @@ private struct RadarStrip: View {
 }
 
 private struct PhotoChooserOverlay: View {
+    var standalone: Bool
     var onTake: () -> Void
     var onPickedData: (Data) -> Void
     var onDismiss: () -> Void
@@ -530,7 +534,7 @@ private struct PhotoChooserOverlay: View {
                 Text(L10n.ridePhotoTitle)
                     .font(ScoutType.display)
                     .foregroundStyle(colors.textPrimary)
-                Text(L10n.ridePhotoChooserHint)
+                Text(standalone ? L10n.ridePhotoChooserHintStandalone : L10n.ridePhotoChooserHint)
                     .font(ScoutType.body)
                     .foregroundStyle(colors.textSecondary)
                 if UIImagePickerController.isSourceTypeAvailable(.camera) {
@@ -558,7 +562,9 @@ private struct PhotoChooserOverlay: View {
         .onChange(of: item) { _, new in
             guard let new else { return }
             Task {
-                if let data = try? await new.loadTransferable(type: Data.self) {
+                let data = try? await new.loadTransferable(type: Data.self)
+                item = nil
+                if let data {
                     onPickedData(data)
                 }
             }
@@ -566,41 +572,99 @@ private struct PhotoChooserOverlay: View {
     }
 }
 
-private struct PhotoCaptionSheet: View {
-    var draftPath: String
-    @Binding var caption: String
+private struct PhotoDetailsSheet: View {
+    var draft: PhotoDraft
+    @Binding var title: String
+    @Binding var note: String
+    var onUseCurrentLocation: () -> Void
     var onSave: () -> Void
     var onDiscard: () -> Void
     @Environment(\.scoutColors) private var colors
 
+    private var needsGpsOptIn: Bool {
+        !draft.fromCamera && (draft.lat == nil || draft.lon == nil)
+    }
+
+    private var metaLine: String {
+        switch (draft.lat, draft.lon, draft.bearingDeg) {
+        case (let lat?, let lon?, let deg?):
+            return String(format: L10n.settingsRidePhotoGpsBearing, lat, lon, BearingSampler.format(deg))
+        case (let lat?, let lon?, nil):
+            return String(format: L10n.settingsRidePhotoGps, lat, lon)
+        case (_, _, let deg?):
+            return String(format: L10n.settingsRidePhotoBearingOnly, BearingSampler.format(deg))
+        default:
+            return L10n.settingsRidePhotoNoGps
+        }
+    }
+
     var body: some View {
         NavigationStack {
-            VStack(spacing: ScoutSpacing.md) {
-                if let img = UIImage(contentsOfFile: draftPath) {
-                    Image(uiImage: img)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(maxHeight: 220)
-                        .clipped()
-                        .clipShape(RoundedRectangle(cornerRadius: ScoutDimens.cardCorner))
-                }
-                TextField(L10n.ridePhotoCaptionHint, text: $caption, axis: .vertical)
-                    .lineLimit(1...3)
-                    .onChange(of: caption) { _, v in
-                        if v.count > RidePhotoStore.captionMax {
-                            caption = String(v.prefix(RidePhotoStore.captionMax))
+            ScrollView {
+                VStack(alignment: .leading, spacing: ScoutSpacing.md) {
+                    if let img = UIImage(contentsOfFile: draft.path) {
+                        Image(uiImage: img)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(maxHeight: 220)
+                            .clipped()
+                            .clipShape(RoundedRectangle(cornerRadius: ScoutDimens.cardCorner))
+                    }
+                    if needsGpsOptIn {
+                        Text(L10n.ridePhotoNoExifGps)
+                            .font(ScoutType.bodySmall)
+                            .foregroundStyle(colors.warning)
+                        ScoutButton(label: L10n.ridePhotoUseCurrentLocation, action: onUseCurrentLocation)
+                    } else {
+                        Text(metaLine)
+                            .font(ScoutType.bodySmall)
+                            .foregroundStyle(draft.lat != nil ? colors.textSecondary : colors.warning)
+                        if draft.usingPhoneLocation {
+                            Text(L10n.ridePhotoUsingPhoneLocation)
+                                .font(ScoutType.bodySmall)
+                                .foregroundStyle(colors.warning)
                         }
                     }
-                    .padding()
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10)
-                            .stroke(colors.outlineStrong, lineWidth: 1)
-                    )
-                Spacer()
+
+                    VStack(alignment: .leading, spacing: ScoutSpacing.xs) {
+                        Text(L10n.ridePhotoTitleLabel)
+                            .font(ScoutType.overline)
+                            .foregroundStyle(colors.textSecondary)
+                        TextField(L10n.ridePhotoTitleHint, text: $title)
+                            .onChange(of: title) { _, v in
+                                if v.count > RidePhotoStore.titleMax {
+                                    title = String(v.prefix(RidePhotoStore.titleMax))
+                                }
+                            }
+                            .padding(ScoutSpacing.md)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10)
+                                    .stroke(colors.outlineStrong, lineWidth: 1)
+                            )
+                    }
+
+                    VStack(alignment: .leading, spacing: ScoutSpacing.xs) {
+                        Text(L10n.ridePhotoNoteLabel)
+                            .font(ScoutType.overline)
+                            .foregroundStyle(colors.textSecondary)
+                        TextField(L10n.ridePhotoNoteHint, text: $note, axis: .vertical)
+                            .lineLimit(2...4)
+                            .onChange(of: note) { _, v in
+                                if v.count > RidePhotoStore.noteMax {
+                                    note = String(v.prefix(RidePhotoStore.noteMax))
+                                }
+                            }
+                            .padding(ScoutSpacing.md)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10)
+                                    .stroke(colors.outlineStrong, lineWidth: 1)
+                            )
+                    }
+                }
+                .padding()
             }
-            .padding()
             .background(colors.screen)
-            .navigationTitle(L10n.ridePhotoCaptionTitle)
+            .navigationTitle(L10n.ridePhotoDetailsTitle)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(L10n.ridePhotoDiscard, action: onDiscard)

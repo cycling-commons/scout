@@ -17,9 +17,22 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.0</string>
+	<string>1.4.13</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>20</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>Scout OAuth Callback</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+			</array>
+		</dict>
+	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UIFileSharingEnabled</key>
@@ -45,15 +58,15 @@
 		<string>bluetooth-central</string>
 	</array>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Scout uses GPS while you record a ride so tags land on the map. Recording can continue with the screen off.</string>
+	<string>Scout uses GPS while you record a ride or take a photo so tags and photos land on the map. Recording can continue with the screen off.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>Scout uses GPS while you record a ride so tags land on the map. Recording can continue with the screen off.</string>
+	<string>Scout uses GPS while you record a ride or take a photo so tags and photos land on the map. Recording can continue with the screen off.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Scout connects to a paired bike radar only while you are recording, to log overtaking traffic. Tagging works without it.</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
 	<string>Scout connects to a paired bike radar only while you are recording, to log overtaking traffic. Tagging works without it.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Scout uses the camera only when you tap Take photo during a running ride. Picking an existing picture does not need this.</string>
+	<string>Scout uses the camera only when you tap Take photo (during a ride or standalone). Picking an existing picture does not need this.</string>
 	<key>UIRequiresFullScreen</key>
 	<true/>
 </dict>

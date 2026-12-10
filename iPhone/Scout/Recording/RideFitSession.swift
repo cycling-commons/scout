@@ -10,6 +10,8 @@ struct LocationFix: Equatable, Sendable {
     /// Horizontal accuracy in metres, when the provider reported it.
     var accuracyM: Float?
     var timeMs: Int64
+    /// Course bearing in degrees `[0, 360)` when reported by CoreLocation.
+    var bearingDeg: Float? = nil
 }
 
 /**

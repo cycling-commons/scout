@@ -3,8 +3,11 @@ import SwiftUI
 
 struct RidesScreen: View {
     @ObservedObject var model: RideViewModel
+    var onOpenLink: (String) -> Void
     var onSharePacked: (PackedRide, RideShareTarget) -> Void
-    @State private var sharing: RideFile?
+
+    @State private var sharingRide: RideFile?
+    @State private var sharingStandalone = false
     @Environment(\.scoutColors) private var colors
 
     var body: some View {
@@ -15,17 +18,40 @@ struct RidesScreen: View {
                     Text(L10n.settingsRidesHint)
                         .font(ScoutType.body)
                         .foregroundStyle(colors.textSecondary)
-                    if ui.rides.isEmpty {
+
+                    if ui.standalonePhotoCount > 0 {
+                        StandalonePhotosRow(
+                            count: ui.standalonePhotoCount,
+                            onOpen: model.openStandalonePhotos,
+                            onShare: {
+                                if ui.atlasName != nil {
+                                    sharingStandalone = true
+                                } else {
+                                    Task {
+                                        if let packed = await model.shareStandalonePhotos(.file) {
+                                            onSharePacked(packed, .file)
+                                        }
+                                    }
+                                }
+                            }
+                        )
+                        Divider().overlay(colors.outline)
+                    }
+
+                    if ui.rides.isEmpty && ui.standalonePhotoCount == 0 {
                         Text(L10n.settingsRidesEmpty)
                             .font(ScoutType.body)
                             .foregroundStyle(colors.textSecondary)
                     } else {
                         ForEach(ui.rides) { ride in
+                            let sent = ui.sentRecords[CcSentStore.rideKey(ride.fileURL.lastPathComponent)]
                             RideRow(
                                 ride: ride,
+                                sentRecord: sent,
+                                onOpenInbox: { if let url = sent?.webUrl { onOpenLink(url) } },
                                 onShare: {
-                                    if ui.atlasReviewUrl != nil, ui.atlasName != nil {
-                                        sharing = ride
+                                    if ui.atlasName != nil {
+                                        sharingRide = ride
                                     } else {
                                         Task {
                                             if let packed = await model.shareRide(ride, target: .file) {
@@ -46,38 +72,89 @@ struct RidesScreen: View {
             }
         }
         .alert(L10n.shareRideTitle, isPresented: Binding(
-            get: { sharing != nil },
-            set: { if !$0 { sharing = nil } }
+            get: { sharingRide != nil },
+            set: { if !$0 { sharingRide = nil } }
         )) {
-            if let ride = sharing, let name = ui.atlasName {
-                Button(name) {
-                    Task {
-                        if let packed = await model.shareRide(ride, target: .atlas) {
-                            onSharePacked(packed, .atlas)
-                        }
-                    }
-                    sharing = nil
+            if let ride = sharingRide, let name = ui.atlasName {
+                Button(String(format: L10n.shareDirectAtlas, name)) {
+                    sharingRide = nil
+                    model.openSendRideToCc(ride, returnTo: .rides)
                 }
                 Button(L10n.shareOtherApps) {
+                    let chosen = ride
+                    sharingRide = nil
                     Task {
-                        if let packed = await model.shareRide(ride, target: .file) {
+                        if let packed = await model.shareRide(chosen, target: .file) {
                             onSharePacked(packed, .file)
                         }
                     }
-                    sharing = nil
                 }
             }
-            Button(L10n.rideActionCancel, role: .cancel) { sharing = nil }
+            Button(L10n.rideActionCancel, role: .cancel) { sharingRide = nil }
         } message: {
             if let name = ui.atlasName {
                 Text(String(format: L10n.shareRideHint, name))
             }
         }
+        .alert(L10n.sharePhotosTitle, isPresented: $sharingStandalone) {
+            if let name = ui.atlasName {
+                Button(String(format: L10n.shareDirectAtlas, name)) {
+                    sharingStandalone = false
+                    model.openSendStandalonePhotosToCc(returnTo: .rides)
+                }
+                Button(L10n.shareOtherApps) {
+                    sharingStandalone = false
+                    Task {
+                        if let packed = await model.shareStandalonePhotos(.file) {
+                            onSharePacked(packed, .file)
+                        }
+                    }
+                }
+            }
+            Button(L10n.rideActionCancel, role: .cancel) { sharingStandalone = false }
+        } message: {
+            if let name = ui.atlasName {
+                Text(String(format: L10n.sharePhotosHint, name))
+            }
+        }
+    }
+}
+
+private struct StandalonePhotosRow: View {
+    var count: Int
+    var onOpen: () -> Void
+    var onShare: () -> Void
+    @Environment(\.scoutColors) private var colors
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L10n.settingsStandaloneTitle)
+                    .font(ScoutType.label)
+                    .foregroundStyle(colors.textPrimary)
+                Text(String(format: L10n.settingsStandaloneSubtitle, count))
+                    .font(ScoutType.bodySmall)
+                    .foregroundStyle(colors.brand)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onOpen)
+
+            Button(action: onShare) {
+                Image(systemName: "square.and.arrow.up")
+                    .foregroundStyle(colors.brand)
+                    .frame(width: 36, height: 36)
+            }
+            .accessibilityLabel(L10n.settingsShare)
+        }
+        .padding(.vertical, ScoutSpacing.sm)
     }
 }
 
 private struct RideRow: View {
     var ride: RideFile
+    var sentRecord: SentInboxRecord?
+    var onOpenInbox: () -> Void
     var onShare: () -> Void
     var onDelete: () -> Void
     var onOpenPhotos: () -> Void
@@ -98,6 +175,14 @@ private struct RideRow: View {
                         .font(ScoutType.bodySmall)
                         .foregroundStyle(colors.brand)
                 }
+                if sentRecord != nil {
+                    Button(action: onOpenInbox) {
+                        Text(L10n.settingsSentBadge)
+                            .font(ScoutType.bodySmall)
+                            .foregroundStyle(colors.recording)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
@@ -105,11 +190,13 @@ private struct RideRow: View {
             Button(action: onShare) {
                 Image(systemName: "square.and.arrow.up")
                     .foregroundStyle(colors.textSecondary)
+                    .frame(width: 36, height: 36)
             }
             .accessibilityLabel(L10n.settingsShare)
             Button(action: onDelete) {
                 Image(systemName: "trash")
                     .foregroundStyle(colors.brand)
+                    .frame(width: 36, height: 36)
             }
             .accessibilityLabel(L10n.settingsDelete)
         }

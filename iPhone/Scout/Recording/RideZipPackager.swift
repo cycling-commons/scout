@@ -25,6 +25,7 @@ enum RideZipPackager {
         var entries: [(String, Data)] = []
         entries.append((fitEntry, try Data(contentsOf: fitFile)))
         entries.append((manifestEntry, Data(encodeScoutJson(tags).utf8)))
+        entries.append((RidePhotoStore.manifestName, Data((try RidePhotoStore.encodeManifest(photos)).utf8)))
         for tag in tags {
             for (path, file) in tag.files {
                 guard FileManager.default.fileExists(atPath: file.path) else { continue }
@@ -37,6 +38,40 @@ enum RideZipPackager {
 
     static func zipNameFor(_ fitFile: URL) -> String {
         RidePhotoStore.stem(fitFile) + ".zip"
+    }
+
+    /// Pack one or more photos + `photos.json` (with GPS, bearing, title, note) into a zip.
+    @discardableResult
+    static func packPhotos(_ photos: [RidePhoto], destZip: URL) throws -> URL {
+        guard !photos.isEmpty else {
+            throw NSError(domain: "Scout", code: 3, userInfo: [NSLocalizedDescriptionKey: "No photos to pack"])
+        }
+        try FileManager.default.createDirectory(at: destZip.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if FileManager.default.fileExists(atPath: destZip.path) {
+            try FileManager.default.removeItem(at: destZip)
+        }
+        var entries: [(String, Data)] = []
+        entries.append((RidePhotoStore.manifestName, Data((try RidePhotoStore.encodeManifest(photos)).utf8)))
+        for photo in photos {
+            guard FileManager.default.fileExists(atPath: photo.fileURL.path) else { continue }
+            entries.append(("photos/\(photo.fileName)", try Data(contentsOf: photo.fileURL)))
+        }
+        try ZipWriter.write(entries: entries, to: destZip)
+        return destZip
+    }
+
+    static func bundleNote(_ photo: RidePhoto) -> String {
+        let t = photo.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let n = photo.note.trimmingCharacters(in: .whitespacesAndNewlines)
+        let combined: String
+        if !t.isEmpty && !n.isEmpty {
+            combined = "\(t) — \(n)"
+        } else if !t.isEmpty {
+            combined = t
+        } else {
+            combined = n
+        }
+        return String(combined.prefix(RidePhotoStore.captionMax))
     }
 
     static func utcIso(_ epochMs: Int64) -> String {
@@ -64,9 +99,8 @@ enum RideZipPackager {
                 ("photos/\(compact)-\(index + 1).jpg", photo.fileURL)
             }
             let note = group
-                .map { $0.caption.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .map { bundleNote($0) }
                 .first { !$0.isEmpty }
-                .map { String($0.prefix(RidePhotoStore.captionMax)) }
             return BundleTag(at: at, note: note, files: files)
         }
     }

@@ -11,12 +11,65 @@ enum Screen: Equatable, Sendable {
     case pairRadar
     case ridePhotos
     case rides
+    case sendToCc
+    case surfaceEndPicker
 }
 
 struct RecoveryPrompt: Equatable, Sendable {
     var elapsedLabel: String
     var sampleCount: Int64
     var fitFileName: String
+}
+
+struct PhotoDraft: Equatable, Sendable {
+    var path: String
+    var capturedAtMs: Int64
+    var lat: Double?
+    var lon: Double?
+    var accuracyM: Double?
+    var bearingDeg: Double?
+    var standalone: Bool
+    var fromCamera: Bool = true
+    var usingPhoneLocation: Bool = false
+}
+
+enum SendSourceKind: Equatable, Sendable {
+    case ride(fitURL: URL)
+    case standalonePhotos(photos: [RidePhoto])
+    case singlePhoto(photo: RidePhoto, parentRideFitURL: URL?)
+}
+
+struct SendSessionState: Equatable, Sendable {
+    var title: String
+    var source: SendSourceKind
+    var sentKey: String
+    var extracted: ExtractedRideDrafts
+    var loading: Bool = false
+    var sending: Bool = false
+    var progress: CcBatchProgress? = nil
+    var result: CcBatchResult? = nil
+    var existingSent: SentInboxRecord? = nil
+    var editingStretchId: String? = nil
+
+    var readyDraftsCount: Int { extracted.allDraftsToSend().count }
+    var tagCount: Int {
+        extracted.allDraftsToSend().filter {
+            if case .pointTag = $0 { return true }
+            return false
+        }.count
+    }
+    var stretchCount: Int {
+        extracted.allDraftsToSend().filter {
+            if case .surfaceStretch = $0 { return true }
+            return false
+        }.count
+    }
+    var photoCount: Int {
+        extracted.allDraftsToSend().reduce(0) { $0 + $1.photos.count }
+    }
+    var unresolvedStretchCount: Int {
+        extracted.openStretches.filter { !$0.isResolved }.count
+    }
 }
 
 @MainActor
@@ -26,13 +79,22 @@ final class RideViewModel: ObservableObject {
     private let controller = ScoutController()
     private let vehicles = VehicleCounter()
     private let location = LocationSampler()
+    private let bearing = BearingSampler()
     private let radar = RadarCoordinator()
     private let appPrefs = AppPrefs()
     private let instance = InstanceConfigLoader.load()
+    private let ccDiscovery = CcDiscoveryClient()
+    private let ccAuth: CcAuthManager
+    private let ccUpload: CcUploadClient
+    private let ccSent = CcSentStore()
 
     private var fitSession: RideFitSession?
     private var pendingRecovery: RideRecoveryStore.PendingRecovery?
     private var helpReturnScreen: Screen = .settings
+    private var sendReturnScreen: Screen = .rides
+    private var viewingRideFitURL: URL?
+    private var pendingPhotoFix: LocationFix?
+    private var pendingPhotoBearingDeg: Double?
 
     private var uiVisible = false
     private var lastSampleAt: Int64 = 0
@@ -49,6 +111,10 @@ final class RideViewModel: ObservableObject {
     private static let feetPerMetre: Float = 3.28084
 
     init() {
+        let tokenStore = KeychainCcTokenStore()
+        ccAuth = CcAuthManager(discovery: ccDiscovery, tokenStore: tokenStore)
+        ccUpload = CcUploadClient(discovery: ccDiscovery, auth: ccAuth)
+
         pendingRecovery = RideRecoveryStore.load()
         let recoveryPrompt = pendingRecovery.map {
             RecoveryPrompt(
@@ -65,17 +131,25 @@ final class RideViewModel: ObservableObject {
         } else {
             screen = .ride
         }
+        let standaloneCount = RidePhotoStore.countStandalone()
         ui = RideUiModel(
             screen: screen,
             recovery: recoveryPrompt,
+            standalonePhotoCount: standaloneCount,
             atlasName: instance?.instanceName,
-            atlasReviewUrl: instance?.reviewUrl
+            atlasReviewUrl: instance?.reviewUrl,
+            atlasInboxUrl: instance?.inboxUrl,
+            sentRecords: ccSent.loadAll()
         )
         radar.onStatusChanged = { [weak self] in
             Task { @MainActor in self?.wake() }
         }
         syncVoiceOverTimeouts()
         refreshPermissions()
+        Task { [weak self] in
+            guard let self else { return }
+            self.ui.ccAccount = await self.ccAuth.currentAccount()
+        }
         tickTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
@@ -97,6 +171,7 @@ final class RideViewModel: ObservableObject {
             NotificationCenter.default.removeObserver(voiceOverObserver)
         }
         location.stop()
+        bearing.stop()
         radar.onRideStop()
     }
 
@@ -159,6 +234,8 @@ final class RideViewModel: ObservableObject {
         ui.imperial = appPrefs.imperial
         ui.keepScreenOn = appPrefs.keepScreenOn
         ui.themeMode = appPrefs.themeMode
+        ui.standalonePhotoCount = RidePhotoStore.countStandalone()
+        ui.sentRecords = ccSent.loadAll()
     }
 
     func requestLocationPermission() {
@@ -178,6 +255,10 @@ final class RideViewModel: ObservableObject {
     func openSettings() {
         show(.settings)
         refreshPermissions()
+        Task { [weak self] in
+            guard let self else { return }
+            self.ui.ccAccount = await self.ccAuth.currentAccount()
+        }
     }
 
     func closeSettings() { show(.ride) }
@@ -370,86 +451,303 @@ final class RideViewModel: ObservableObject {
         wake()
     }
 
+    // MARK: - Photos (in-ride and standalone)
+
+    /// Opens the Take / Choose photo chooser in any timer state (idle, running, or paused).
     func openPhotoChooser() {
-        if controller.timer != .running {
-            ui.userMessage = controller.timer == .paused
-                ? L10n.rideResumeToTag
-                : L10n.rideStartToPhoto
-            return
+        bearing.start()
+        pendingPhotoFix = location.latest
+        pendingPhotoBearingDeg = nil
+        if controller.timer != .running && location.hasPermission {
+            location.requestSingleFix { [weak self] fix in
+                Task { @MainActor in
+                    guard let self, let fix else { return }
+                    self.pendingPhotoFix = fix
+                    // If a camera photo details sheet is already open without GPS, fill it in live.
+                    if var draft = self.ui.photoDraft, draft.fromCamera, draft.lat == nil || draft.lon == nil {
+                        draft.lat = fix.latitude
+                        draft.lon = fix.longitude
+                        draft.accuracyM = fix.accuracyM.map(Double.init)
+                        if draft.bearingDeg == nil {
+                            draft.bearingDeg = self.bearing.currentBearingDeg(fix: fix)
+                        }
+                        self.ui.photoDraft = draft
+                    }
+                }
+            }
         }
         ui.showPhotoChooser = true
     }
 
-    func dismissPhotoChooser() { ui.showPhotoChooser = false }
+    func dismissPhotoChooser() {
+        ui.showPhotoChooser = false
+        if ui.photoDraft == nil {
+            stopStandalonePhotoSensors()
+        }
+    }
 
     func onCameraPermissionDenied() {
         ui.showPhotoChooser = false
+        stopStandalonePhotoSensors()
         ui.userMessage = L10n.ridePhotoCameraDenied
     }
 
-    func ingestPhotoData(_ data: Data) {
+    /// Captures compass bearing + GPS snapshot right as the user launches the camera.
+    func snapshotSensorsBeforeCamera() {
+        let fix = location.latest ?? pendingPhotoFix
+        pendingPhotoFix = fix
+        pendingPhotoBearingDeg = bearing.currentBearingDeg(fix: fix)
+    }
+
+    func ingestPhotoData(_ data: Data, fromCamera: Bool) {
+        let liveFix = location.latest ?? pendingPhotoFix
+        let liveBearing = pendingPhotoBearingDeg ?? bearing.currentBearingDeg(fix: liveFix)
+        let standalone = fitSession == nil || controller.timer == .idle
+        let fallbackCapturedAtMs = nowMs()
+
         Task {
-            let draft: URL?
-            do {
-                let jpeg = try RideImagePrep.compress(data)
-                draft = try writeDraft(jpeg)
-            } catch {
-                draft = nil
+            let result: (url: URL, exif: PhotoExifMeta, lat: Double?, lon: Double?, acc: Double?, bearing: Double?, capturedAtMs: Int64)? = await Task.detached {
+                let exif = RideImagePrep.readExifMeta(data)
+                let capturedAtMs = exif.capturedAtMs ?? fallbackCapturedAtMs
+                let finalLat: Double?
+                let finalLon: Double?
+                let finalAcc: Double?
+                let finalBearing: Double?
+
+                if fromCamera {
+                    finalLat = exif.lat ?? liveFix?.latitude
+                    finalLon = exif.lon ?? liveFix?.longitude
+                    finalAcc = (exif.lat != nil) ? nil : liveFix?.accuracyM.map(Double.init)
+                    finalBearing = exif.bearingDeg ?? liveBearing
+                } else {
+                    // Never silently substitute the phone's current GPS or compass for a picked gallery photo.
+                    finalLat = exif.lat
+                    finalLon = exif.lon
+                    finalAcc = nil
+                    finalBearing = exif.bearingDeg
+                }
+
+                guard var jpeg = try? RideImagePrep.prepareJpegForStorage(data) else { return nil }
+                if fromCamera {
+                    jpeg = RideImagePrep.embedMissingExif(
+                        into: jpeg,
+                        capturedAtMs: capturedAtMs,
+                        lat: finalLat,
+                        lon: finalLon,
+                        bearingDeg: finalBearing
+                    )
+                }
+                let draftURL = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("camera", isDirectory: true)
+                    .appendingPathComponent("draft_\(UUID().uuidString).jpg")
+                try? FileManager.default.createDirectory(at: draftURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                guard (try? jpeg.write(to: draftURL)) != nil else { return nil }
+                return (draftURL, exif, finalLat, finalLon, finalAcc, finalBearing, capturedAtMs)
+            }.value
+
+            guard let (draftURL, _, lat, lon, acc, bearingDeg, capturedAtMs) = result else {
+                ui.showPhotoChooser = false
+                ui.photoDraft = nil
+                stopStandalonePhotoSensors()
+                ui.userMessage = L10n.ridePhotoFailed
+                return
             }
-            finishIngest(draft)
+
+            if !fromCamera || (lat != nil && lon != nil) {
+                bearing.stop()
+                if fromCamera { location.cancelSingleFix() }
+            } else {
+                bearing.stop()
+            }
+
+            ui.showPhotoChooser = false
+            ui.photoDraft = PhotoDraft(
+                path: draftURL.path,
+                capturedAtMs: capturedAtMs,
+                lat: lat,
+                lon: lon,
+                accuracyM: acc,
+                bearingDeg: bearingDeg,
+                standalone: standalone,
+                fromCamera: fromCamera,
+                usingPhoneLocation: false
+            )
+        }
+    }
+
+    /// Explicit rider opt-in to stamp the phone's current GPS position onto a picked photo
+    /// that has no EXIF GPS of its own.
+    func useCurrentLocationForPhotoDraft() {
+        guard let current = ui.photoDraft else { return }
+        if let fix = location.latest ?? pendingPhotoFix {
+            var updated = current
+            updated.lat = fix.latitude
+            updated.lon = fix.longitude
+            updated.accuracyM = fix.accuracyM.map(Double.init)
+            updated.usingPhoneLocation = true
+            ui.photoDraft = updated
+            return
+        }
+        guard location.hasPermission else {
+            ui.userMessage = L10n.ridePhotoNoPhoneFix
+            return
+        }
+        let targetPath = current.path
+        location.requestSingleFix { [weak self] fresh in
+            Task { @MainActor in
+                guard let self else { return }
+                if let fresh, var draft = self.ui.photoDraft, draft.path == targetPath {
+                    self.pendingPhotoFix = fresh
+                    draft.lat = fresh.latitude
+                    draft.lon = fresh.longitude
+                    draft.accuracyM = fresh.accuracyM.map(Double.init)
+                    draft.usingPhoneLocation = true
+                    self.ui.photoDraft = draft
+                } else if fresh == nil {
+                    self.ui.userMessage = L10n.ridePhotoNoPhoneFix
+                }
+            }
         }
     }
 
     func discardPhotoDraft() {
-        if let path = ui.photoDraftPath {
+        if let path = ui.photoDraft?.path {
             try? FileManager.default.removeItem(atPath: path)
         }
-        ui.photoDraftPath = nil
+        ui.photoDraft = nil
         ui.showPhotoChooser = false
+        stopStandalonePhotoSensors()
     }
 
-    func savePhoto(caption: String) {
-        guard let draftPath = ui.photoDraftPath else { return }
-        guard let session = fitSession, controller.timer == .running else {
-            discardPhotoDraft()
-            ui.userMessage = L10n.rideStartToPhoto
-            return
-        }
+    func savePhoto(title: String, note: String) {
+        guard let draft = ui.photoDraft else { return }
+        stopStandalonePhotoSensors()
+        let session = fitSession
+        let attachToRide = !draft.standalone && session != nil && controller.timer != .idle
+
         Task {
             let saved: RidePhoto?
             do {
-                let jpeg = try Data(contentsOf: URL(fileURLWithPath: draftPath))
-                let fix = location.latest
-                saved = try RidePhotoStore.addPreparedJpeg(
-                    fitFile: session.outFile,
-                    jpegBytes: jpeg,
-                    capturedAtMs: nowMs(),
-                    lat: fix?.latitude,
-                    lon: fix?.longitude,
-                    accuracyM: fix?.accuracyM.map(Double.init),
-                    caption: caption
-                )
+                var jpeg = try Data(contentsOf: URL(fileURLWithPath: draft.path))
+                if draft.fromCamera, draft.lat != nil, draft.lon != nil {
+                    jpeg = RideImagePrep.embedMissingExif(
+                        into: jpeg,
+                        capturedAtMs: draft.capturedAtMs,
+                        lat: draft.lat,
+                        lon: draft.lon,
+                        bearingDeg: draft.bearingDeg
+                    )
+                }
+                if attachToRide, let session {
+                    saved = try RidePhotoStore.addPreparedJpeg(
+                        fitFile: session.outFile,
+                        jpegBytes: jpeg,
+                        capturedAtMs: draft.capturedAtMs,
+                        lat: draft.lat,
+                        lon: draft.lon,
+                        accuracyM: draft.accuracyM,
+                        bearingDeg: draft.bearingDeg,
+                        title: title,
+                        note: note
+                    )
+                } else {
+                    saved = try RidePhotoStore.addStandaloneJpeg(
+                        jpegBytes: jpeg,
+                        capturedAtMs: draft.capturedAtMs,
+                        lat: draft.lat,
+                        lon: draft.lon,
+                        accuracyM: draft.accuracyM,
+                        bearingDeg: draft.bearingDeg,
+                        title: title,
+                        note: note
+                    )
+                }
             } catch {
                 saved = nil
             }
-            try? FileManager.default.removeItem(atPath: draftPath)
-            ui.photoDraftPath = nil
-            ui.ridePhotoCount = RidePhotoStore.count(session.outFile)
-            ui.userMessage = saved == nil ? L10n.ridePhotoFailed : L10n.ridePhotoSaved
+            try? FileManager.default.removeItem(atPath: draft.path)
+            ui.photoDraft = nil
+            if attachToRide, let session {
+                ui.ridePhotoCount = RidePhotoStore.count(session.outFile)
+            }
+            ui.standalonePhotoCount = RidePhotoStore.countStandalone()
+            if saved == nil {
+                ui.userMessage = L10n.ridePhotoFailed
+            } else {
+                ui.userMessage = attachToRide ? L10n.ridePhotoSaved : L10n.ridePhotoSavedStandalone
+            }
         }
     }
 
+    private func stopStandalonePhotoSensors() {
+        bearing.stop()
+        location.cancelSingleFix()
+        pendingPhotoFix = nil
+        pendingPhotoBearingDeg = nil
+    }
+
+    // MARK: - Rides & Photos browser
+
     func openRidePhotos(_ ride: RideFile) {
-        ui.screen = .ridePhotos
-        ui.viewingPhotos = RidePhotoStore.list(ride.fileURL)
+        viewingRideFitURL = ride.fileURL
+        ui.viewingStandalonePhotos = false
         ui.viewingRideName = ride.name
+        ui.viewingPhotos = RidePhotoStore.list(ride.fileURL)
+        ui.sentRecords = ccSent.loadAll()
+        ui.screen = .ridePhotos
+    }
+
+    func openStandalonePhotos() {
+        viewingRideFitURL = nil
+        ui.viewingStandalonePhotos = true
+        ui.viewingRideName = L10n.settingsStandalonePhotosTitle
+        ui.viewingPhotos = RidePhotoStore.listStandalone()
+        ui.sentRecords = ccSent.loadAll()
+        ui.screen = .ridePhotos
     }
 
     func closeRidePhotos() {
-        ui.screen = .rides
+        viewingRideFitURL = nil
+        ui.viewingStandalonePhotos = false
         ui.viewingPhotos = []
         ui.viewingRideName = nil
+        ui.screen = .rides
         loadRides()
+    }
+
+    func updateViewingPhotoMeta(photoId: String, title: String, note: String) {
+        let updated: RidePhoto?
+        if ui.viewingStandalonePhotos {
+            updated = RidePhotoStore.updateStandaloneMeta(photoId: photoId, title: title, note: note)
+            ui.viewingPhotos = RidePhotoStore.listStandalone()
+        } else if let fit = viewingRideFitURL {
+            updated = RidePhotoStore.updatePhotoMeta(fitFile: fit, photoId: photoId, title: title, note: note)
+            ui.viewingPhotos = RidePhotoStore.list(fit)
+        } else {
+            updated = nil
+        }
+        if updated != nil {
+            ui.userMessage = L10n.ridePhotoUpdated
+        }
+    }
+
+    func deleteViewingPhoto(photoId: String) {
+        let deleted: Bool
+        if ui.viewingStandalonePhotos {
+            deleted = RidePhotoStore.deleteStandalonePhoto(photoId: photoId)
+            ui.viewingPhotos = RidePhotoStore.listStandalone()
+            ui.standalonePhotoCount = ui.viewingPhotos.count
+        } else if let fit = viewingRideFitURL {
+            deleted = RidePhotoStore.deletePhoto(fitFile: fit, photoId: photoId)
+            ui.viewingPhotos = RidePhotoStore.list(fit)
+        } else {
+            deleted = false
+        }
+        if deleted {
+            ccSent.remove(CcSentStore.photoKey(photoId))
+            ui.sentRecords = ccSent.loadAll()
+            ui.userMessage = L10n.ridePhotoDeleted
+        }
     }
 
     func shareLastFit(_ target: RideShareTarget) async -> PackedRide? {
@@ -461,12 +759,262 @@ final class RideViewModel: ObservableObject {
         await shareRideFile(ride.fileURL, target: target)
     }
 
+    func shareStandalonePhotos(_ target: RideShareTarget) async -> PackedRide? {
+        do {
+            let packed = try await Task.detached {
+                try RideShare.packedStandalonePhotos()
+            }.value
+            guard let packed else {
+                ui.userMessage = L10n.photoShareFailed
+                return nil
+            }
+            if target == .atlas {
+                _ = RideShare.copyToDocuments(packed)
+            }
+            return packed
+        } catch {
+            ui.userMessage = L10n.photoShareFailed
+            return nil
+        }
+    }
+
+    func sharePhoto(_ photo: RidePhoto, target: RideShareTarget) async -> PackedRide? {
+        do {
+            let packed = try await Task.detached {
+                try RideShare.packedSinglePhoto(photo)
+            }.value
+            if target == .atlas {
+                _ = RideShare.copyToDocuments(packed)
+            }
+            return packed
+        } catch {
+            ui.userMessage = L10n.photoShareFailed
+            return nil
+        }
+    }
+
     func deleteRide(_ ride: RideFile) {
         let path = ride.fileURL.path
         _ = RideFiles.delete(ride)
+        ccSent.remove(CcSentStore.rideKey(ride.fileURL.lastPathComponent))
         if ui.lastFitPath == path { ui.lastFitPath = nil }
         loadRides()
     }
+
+    // MARK: - Cycling Commons Account & Direct Upload
+
+    func signInCc() {
+        guard let instance else { return }
+        guard !ui.ccAuthBusy else { return }
+        ui.ccAuthBusy = true
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let account = try await self.ccAuth.signInWithWebSession(instance: instance)
+                self.ui.ccAccount = account
+                self.ui.ccAuthBusy = false
+                self.ui.userMessage = String(format: L10n.settingsAccountSignedInMsg, instance.instanceName)
+                // If we were blocked by an auth error in SendToCc, clear that stale error.
+                if var send = self.ui.sendSession, case .authRequired = send.result?.error {
+                    send.result = nil
+                    self.ui.sendSession = send
+                }
+            } catch {
+                self.ui.ccAuthBusy = false
+                self.ui.userMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func signOutCc() {
+        guard let instance else { return }
+        guard !ui.ccAuthBusy else { return }
+        ui.ccAuthBusy = true
+        Task { [weak self] in
+            guard let self else { return }
+            _ = await self.ccAuth.signOut(instance: instance)
+            self.ui.ccAccount = CcAccountState(signedIn: false)
+            self.ui.ccAuthBusy = false
+            self.ui.userMessage = L10n.settingsAccountSignedOutMsg
+        }
+    }
+
+    func openSendRideToCc(_ ride: RideFile, returnTo: Screen = .rides) {
+        sendReturnScreen = returnTo
+        let sentKey = CcSentStore.rideKey(ride.fileURL.lastPathComponent)
+        let existing = ccSent.get(sentKey)
+        ui.sendSession = SendSessionState(
+            title: ride.name,
+            source: .ride(fitURL: ride.fileURL),
+            sentKey: sentKey,
+            extracted: ExtractedRideDrafts(readyDrafts: [], openStretches: [], photosMissingLocation: []),
+            loading: true,
+            existingSent: existing
+        )
+        ui.screen = .sendToCc
+
+        Task { [weak self] in
+            guard let self else { return }
+            let fitURL = ride.fileURL
+            let extracted = await Task.detached {
+                (try? RideDraftExtractor.extractFromRide(fitFile: fitURL))
+                    ?? ExtractedRideDrafts(readyDrafts: [], openStretches: [], photosMissingLocation: [])
+            }.value
+            if var current = self.ui.sendSession, current.sentKey == sentKey {
+                current.extracted = extracted
+                current.loading = false
+                self.ui.sendSession = current
+            }
+            self.ui.ccAccount = await self.ccAuth.currentAccount()
+        }
+    }
+
+    func openSendStandalonePhotosToCc(returnTo: Screen = .rides) {
+        let photos = RidePhotoStore.listStandalone()
+        sendReturnScreen = returnTo
+        let sentKey = "standalone:\(photos.map(\.id).joined(separator: ","))"
+        let extracted = RideDraftExtractor.extractStandalonePhotos(photos)
+        ui.sendSession = SendSessionState(
+            title: L10n.settingsStandalonePhotosTitle,
+            source: .standalonePhotos(photos: photos),
+            sentKey: sentKey,
+            extracted: extracted,
+            loading: false,
+            existingSent: nil
+        )
+        ui.screen = .sendToCc
+        Task { [weak self] in
+            guard let self else { return }
+            self.ui.ccAccount = await self.ccAuth.currentAccount()
+        }
+    }
+
+    func openSendSinglePhotoToCc(_ photo: RidePhoto, returnTo: Screen = .ridePhotos) {
+        sendReturnScreen = returnTo
+        let sentKey = CcSentStore.photoKey(photo.id)
+        let existing = ccSent.get(sentKey)
+        let extracted = RideDraftExtractor.extractStandalonePhotos([photo])
+        let displayTitle = photo.title.isEmpty ? photo.fileName : photo.title
+        ui.sendSession = SendSessionState(
+            title: displayTitle,
+            source: .singlePhoto(photo: photo, parentRideFitURL: viewingRideFitURL),
+            sentKey: sentKey,
+            extracted: extracted,
+            loading: false,
+            existingSent: existing
+        )
+        ui.screen = .sendToCc
+        Task { [weak self] in
+            guard let self else { return }
+            self.ui.ccAccount = await self.ccAuth.currentAccount()
+        }
+    }
+
+    func openSurfaceEndPicker(stretchId: String) {
+        guard var send = ui.sendSession else { return }
+        send.editingStretchId = stretchId
+        ui.sendSession = send
+        ui.screen = .surfaceEndPicker
+    }
+
+    func setSurfaceStretchEnd(stretchId: String, endIndex: Int?) {
+        guard var send = ui.sendSession else { return }
+        send.extracted.openStretches = send.extracted.openStretches.map { stretch in
+            guard stretch.localId == stretchId else { return stretch }
+            var copy = stretch
+            copy.chosenEndIndex = endIndex
+            return copy
+        }
+        send.editingStretchId = nil
+        ui.sendSession = send
+        ui.screen = .sendToCc
+    }
+
+    func closeSurfaceEndPicker() {
+        if var send = ui.sendSession {
+            send.editingStretchId = nil
+            ui.sendSession = send
+        }
+        ui.screen = .sendToCc
+    }
+
+    func sendCurrentSessionToCc() {
+        guard let instance, var send = ui.sendSession, !send.sending else { return }
+        let drafts = send.extracted.allDraftsToSend()
+        guard !drafts.isEmpty else {
+            ui.userMessage = L10n.sendNothingToSend
+            return
+        }
+        send.sending = true
+        send.result = nil
+        send.progress = CcBatchProgress(phase: L10n.sendActionSending, completed: 0, total: drafts.count)
+        ui.sendSession = send
+
+        Task { [weak self] in
+            guard let self else { return }
+            let result = await self.ccUpload.sendDrafts(instance: instance, drafts: drafts) { progress in
+                Task { @MainActor [weak self] in
+                    guard let self, var s = self.ui.sendSession else { return }
+                    s.progress = progress
+                    self.ui.sendSession = s
+                }
+            }
+            self.ui.ccAccount = await self.ccAuth.currentAccount()
+            guard var s = self.ui.sendSession else { return }
+            s.sending = false
+            s.result = result
+            if result.error == nil {
+                let record = SentInboxRecord(
+                    sentAtMs: self.nowMs(),
+                    draftsSent: result.draftsSent,
+                    photosSent: result.photosSent,
+                    webUrl: result.firstWebUrl ?? instance.inboxUrl
+                )
+                switch s.source {
+                case .ride:
+                    self.ccSent.record(s.sentKey, entry: record)
+                case .standalonePhotos(let photos):
+                    for p in photos where p.lat != nil && p.lon != nil {
+                        self.ccSent.record(CcSentStore.photoKey(p.id), entry: record)
+                    }
+                case .singlePhoto(let photo, _):
+                    self.ccSent.record(CcSentStore.photoKey(photo.id), entry: record)
+                }
+                s.existingSent = record
+                self.ui.sentRecords = self.ccSent.loadAll()
+            }
+            self.ui.sendSession = s
+        }
+    }
+
+    func exportManualFromSendSession() async -> PackedRide? {
+        guard let send = ui.sendSession else { return nil }
+        switch send.source {
+        case .ride(let fitURL):
+            return await shareRideFile(fitURL, target: .file)
+        case .standalonePhotos:
+            return await shareStandalonePhotos(.file)
+        case .singlePhoto(let photo, _):
+            return await sharePhoto(photo, target: .file)
+        }
+    }
+
+    func closeSendToCc() {
+        ui.sendSession = nil
+        ui.screen = sendReturnScreen
+        if sendReturnScreen == .rides {
+            loadRides()
+        } else if sendReturnScreen == .ridePhotos {
+            if ui.viewingStandalonePhotos {
+                ui.viewingPhotos = RidePhotoStore.listStandalone()
+            } else if let fit = viewingRideFitURL {
+                ui.viewingPhotos = RidePhotoStore.list(fit)
+            }
+            ui.sentRecords = ccSent.loadAll()
+        }
+    }
+
+    // MARK: - Internal helpers
 
     private func show(_ screen: Screen) { ui.screen = screen }
 
@@ -474,6 +1022,8 @@ final class RideViewModel: ObservableObject {
         Task {
             let rides = await Task.detached { RideFiles.list() }.value
             ui.rides = rides
+            ui.standalonePhotoCount = RidePhotoStore.countStandalone()
+            ui.sentRecords = ccSent.loadAll()
         }
     }
 
@@ -557,26 +1107,6 @@ final class RideViewModel: ObservableObject {
         return String(format: L10n.rideGpsAccuracyM, Int(accuracy.rounded()))
     }
 
-    private func writeDraft(_ jpeg: Data) throws -> URL {
-        let draft = FileManager.default.temporaryDirectory
-            .appendingPathComponent("camera", isDirectory: true)
-            .appendingPathComponent("draft.jpg")
-        try FileManager.default.createDirectory(at: draft.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try jpeg.write(to: draft)
-        return draft
-    }
-
-    private func finishIngest(_ draft: URL?) {
-        if let draft {
-            ui.showPhotoChooser = false
-            ui.photoDraftPath = draft.path
-        } else {
-            ui.showPhotoChooser = false
-            ui.photoDraftPath = nil
-            ui.userMessage = L10n.ridePhotoFailed
-        }
-    }
-
     private func shareRideFile(_ fitFile: URL, target: RideShareTarget) async -> PackedRide? {
         guard FileManager.default.fileExists(atPath: fitFile.path) else { return nil }
         do {
@@ -622,10 +1152,17 @@ struct RideUiModel: Equatable {
     var userMessage: String? = nil
     var recovery: RecoveryPrompt? = nil
     var showPhotoChooser: Bool = false
-    var photoDraftPath: String? = nil
+    var photoDraft: PhotoDraft? = nil
     var viewingPhotos: [RidePhoto] = []
     var viewingRideName: String? = nil
+    var viewingStandalonePhotos: Bool = false
     var ridePhotoCount: Int = 0
+    var standalonePhotoCount: Int = 0
     var atlasName: String? = nil
     var atlasReviewUrl: String? = nil
+    var atlasInboxUrl: String? = nil
+    var ccAccount: CcAccountState = CcAccountState()
+    var ccAuthBusy: Bool = false
+    var sendSession: SendSessionState? = nil
+    var sentRecords: [String: SentInboxRecord] = [:]
 }

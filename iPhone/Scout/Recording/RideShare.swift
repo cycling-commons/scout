@@ -12,6 +12,14 @@ struct PackedRide: Equatable, Sendable {
 }
 
 enum RideShare {
+    private static func stamp(_ date: Date = Date()) -> String {
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "en_US_POSIX")
+        fmt.timeZone = TimeZone(secondsFromGMT: 0)
+        fmt.dateFormat = "yyyyMMdd-HHmmss"
+        return fmt.string(from: date)
+    }
+
     static func packed(_ fitFile: URL) throws -> PackedRide {
         if RideZipPackager.needsZip(fitFile) {
             let zip = FileManager.default.temporaryDirectory
@@ -20,6 +28,23 @@ enum RideShare {
             return PackedRide(fileURL: try RideZipPackager.pack(fitFile, destZip: zip), mime: "application/zip")
         }
         return PackedRide(fileURL: fitFile, mime: "application/octet-stream")
+    }
+
+    static func packedStandalonePhotos() throws -> PackedRide? {
+        let photos = RidePhotoStore.listStandalone()
+        guard !photos.isEmpty else { return nil }
+        let zip = FileManager.default.temporaryDirectory
+            .appendingPathComponent("shares", isDirectory: true)
+            .appendingPathComponent("scout-photos-\(stamp()).zip")
+        return PackedRide(fileURL: try RideZipPackager.packPhotos(photos, destZip: zip), mime: "application/zip")
+    }
+
+    static func packedSinglePhoto(_ photo: RidePhoto) throws -> PackedRide {
+        let date = Date(timeIntervalSince1970: TimeInterval(photo.capturedAtMs) / 1000)
+        let zip = FileManager.default.temporaryDirectory
+            .appendingPathComponent("shares", isDirectory: true)
+            .appendingPathComponent("scout-photo-\(stamp(date))-\(photo.id).zip")
+        return PackedRide(fileURL: try RideZipPackager.packPhotos([photo], destZip: zip), mime: "application/zip")
     }
 
     /// Copy into the app Documents folder so Files.app can see it (Atlas drop-in flow).

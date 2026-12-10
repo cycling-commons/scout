@@ -58,7 +58,7 @@ final class RidePhotoStoreTests: XCTestCase {
         XCTAssertEqual("scout-20260918-214400.fit", RideFiles.toRideFile(fit).name)
     }
 
-    func testCaptionIsCappedAtBundleLimit() throws {
+    func testNoteAndTitleAreCappedAtStoreLimits() throws {
         let fit = tmp.appendingPathComponent("scout-cap.fit")
         try Data().write(to: fit)
         let photo = try RidePhotoStore.addPreparedJpeg(
@@ -68,10 +68,85 @@ final class RidePhotoStoreTests: XCTestCase {
             lat: nil,
             lon: nil,
             accuracyM: nil,
-            caption: String(repeating: "x", count: 250)
+            bearingDeg: 405.0,
+            title: String(repeating: "t", count: 150),
+            note: String(repeating: "x", count: 350)
         )
+        XCTAssertEqual(120, RidePhotoStore.titleMax)
+        XCTAssertEqual(300, RidePhotoStore.noteMax)
         XCTAssertEqual(200, RidePhotoStore.captionMax)
-        XCTAssertEqual(200, photo.caption.count)
+        XCTAssertEqual(120, photo.title.count)
+        XCTAssertEqual(300, photo.note.count)
+        XCTAssertEqual(45.0, photo.bearingDeg ?? -1, accuracy: 0.001)
+        XCTAssertEqual(200, RideZipPackager.bundleNote(photo).count)
+    }
+
+    func testEditAndDeletePhotoInDir() throws {
+        let dir = tmp.appendingPathComponent("standalone-test", isDirectory: true)
+        let p = try RidePhotoStore.addPreparedJpegToDir(
+            dir: dir,
+            jpegBytes: Data([0xFF, 0xD8]),
+            capturedAtMs: 1000,
+            lat: 52.1,
+            lon: 5.1,
+            accuracyM: 6.0,
+            bearingDeg: 122.4,
+            title: "Initial",
+            note: "Old note"
+        )
+        let updated = RidePhotoStore.updateMetaInDir(dir, photoId: p.id, title: "Updated", note: "New note")
+        XCTAssertEqual("Updated", updated?.title)
+        XCTAssertEqual("New note", updated?.note)
+        XCTAssertEqual("Updated", RidePhotoStore.listInDir(dir).first?.title)
+
+        XCTAssertTrue(RidePhotoStore.deletePhotoInDir(dir, photoId: p.id))
+        XCTAssertTrue(RidePhotoStore.listInDir(dir).isEmpty)
+    }
+
+    func testPackStandalonePhotosIncludesManifestAndJpeg() throws {
+        let dir = tmp.appendingPathComponent("standalone-pack", isDirectory: true)
+        let p = try RidePhotoStore.addPreparedJpegToDir(
+            dir: dir,
+            jpegBytes: Data([0xFF, 0xD8, 0xFF, 0xD9]),
+            capturedAtMs: 1_726_680_000_000,
+            lat: 52.05,
+            lon: 4.30,
+            accuracyM: 5.0,
+            bearingDeg: 90.0,
+            title: "Bridge",
+            note: "Narrow lane"
+        )
+        let zipFile = tmp.appendingPathComponent("standalone.zip")
+        _ = try RideZipPackager.packPhotos([p], destZip: zipFile)
+        let names = try zipEntryNames(zipFile)
+        XCTAssertEqual(Set(["photos.json", "photos/p_001.jpg"]), Set(names))
+        let manifest = try zipString(zipFile, "photos.json")
+        XCTAssertTrue(manifest.contains("Bridge"))
+        XCTAssertTrue(manifest.contains("Narrow lane"))
+    }
+
+    func testValidGpsCoordRejectsNullIsland() {
+        XCTAssertFalse(RideImagePrep.isValidGpsCoord(lat: 0.0, lon: 0.0))
+        XCTAssertFalse(RideImagePrep.isValidGpsCoord(lat: 91.0, lon: 4.0))
+        XCTAssertFalse(RideImagePrep.isValidGpsCoord(lat: .nan, lon: 4.0))
+        XCTAssertTrue(RideImagePrep.isValidGpsCoord(lat: 52.0907, lon: 5.1214))
+    }
+
+    func testPrepareJpegForStorageKeepsOriginalBytesVerbatim() throws {
+        let original = Data([0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x0A, 0x45, 0x78, 0x69, 0x66, 0x00, 0x00, 0xFF, 0xD9])
+        XCTAssertTrue(RideImagePrep.isJpegData(original))
+        let prepared = try RideImagePrep.prepareJpegForStorage(original)
+        XCTAssertEqual(original, prepared)
+    }
+
+    func testExifDateTimeHelpersRoundTrip() {
+        let utc = TimeZone(secondsFromGMT: 0)!
+        let ms: Int64 = 1_789_224_393_000 // 2026-09-12T14:46:33Z
+        let (dt, offset) = RideImagePrep.formatExifDateTime(ms, timeZone: utc)
+        XCTAssertEqual("2026:09:12 14:46:33", dt)
+        XCTAssertEqual("+00:00", offset)
+        XCTAssertEqual(ms, RideImagePrep.parseExifDateTimeMs(dt, offsetRaw: offset))
+        XCTAssertEqual(ms - 7_200_000, RideImagePrep.parseExifDateTimeMs("2026:09:12 14:46:33", offsetRaw: "+02:00"))
     }
 
     func testDeleteRideRemovesFitAndPhotos() throws {
@@ -113,7 +188,7 @@ final class RidePhotoStoreTests: XCTestCase {
         XCTAssertTrue(RideZipPackager.needsZip(fit))
 
         let names = try zipEntryNames(zipFile)
-        XCTAssertEqual(Set(["ride.fit", "scout.json", "photos/20260912T144633Z-1.jpg"]), Set(names))
+        XCTAssertEqual(Set(["ride.fit", "scout.json", "photos.json", "photos/20260912T144633Z-1.jpg"]), Set(names))
         let json = try zipString(zipFile, "scout.json")
         let obj = try JSONSerialization.jsonObject(with: Data(json.utf8)) as! [String: Any]
         XCTAssertEqual("scout-bundle", obj["format"] as? String)
@@ -171,7 +246,7 @@ final class RidePhotoStoreTests: XCTestCase {
             dangerDetails: Array(repeating: 0, count: 6),
             closureDetails: Array(repeating: 0, count: 6),
             surfaceDetails: Array(repeating: 0, count: 10),
-            sceneryDetails: Array(repeating: 0, count: 7),
+            sceneryDetails: Array(repeating: 0, count: 8),
             resupplyDetails: Array(repeating: 0, count: 4),
             lastTapType: PoiType.other,
             lastTapDetail: 0,

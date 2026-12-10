@@ -85,15 +85,66 @@ private struct RootView: View {
             case .pairRadar:
                 PairRadarScreen(model: model)
             case .settings:
-                SettingsScreen(model: model)
+                SettingsScreen(model: model, onOpenLink: onOpenLink)
             case .rides:
-                RidesScreen(model: model, onSharePacked: onSharePacked)
+                RidesScreen(model: model, onOpenLink: onOpenLink, onSharePacked: onSharePacked)
             case .ridePhotos:
                 RidePhotosScreen(
                     rideName: model.ui.viewingRideName ?? "",
                     photos: model.ui.viewingPhotos,
-                    onBack: model.closeRidePhotos
+                    atlasName: model.ui.atlasName,
+                    sentRecords: model.ui.sentRecords,
+                    onBack: model.closeRidePhotos,
+                    onEditMeta: { photoId, title, note in
+                        model.updateViewingPhotoMeta(photoId: photoId, title: title, note: note)
+                    },
+                    onDeletePhoto: { photoId in
+                        model.deleteViewingPhoto(photoId: photoId)
+                    },
+                    onSendPhotoToAtlas: { photo in
+                        model.openSendSinglePhotoToCc(photo, returnTo: .ridePhotos)
+                    },
+                    onExportPhoto: { photo in
+                        Task {
+                            if let packed = await model.sharePhoto(photo, target: .file) {
+                                onSharePacked(packed, .file)
+                            }
+                        }
+                    },
+                    onOpenLink: onOpenLink
                 )
+            case .sendToCc:
+                if let send = model.ui.sendSession {
+                    SendToCcScreen(
+                        send: send,
+                        account: model.ui.ccAccount,
+                        authBusy: model.ui.ccAuthBusy,
+                        atlasName: model.ui.atlasName ?? "Atlas",
+                        onBack: model.closeSendToCc,
+                        onSignIn: model.signInCc,
+                        onSetEnd: { stretchId in model.openSurfaceEndPicker(stretchId: stretchId) },
+                        onSend: model.sendCurrentSessionToCc,
+                        onExportManual: {
+                            Task {
+                                if let packed = await model.exportManualFromSendSession() {
+                                    onSharePacked(packed, .file)
+                                }
+                            }
+                        },
+                        onOpenLink: onOpenLink
+                    )
+                }
+            case .surfaceEndPicker:
+                if let send = model.ui.sendSession,
+                   let stretchId = send.editingStretchId,
+                   let stretch = send.extracted.openStretches.first(where: { $0.localId == stretchId }) {
+                    SurfaceEndPickerScreen(
+                        stretch: stretch,
+                        onConfirm: { idx in model.setSurfaceStretchEnd(stretchId: stretch.localId, endIndex: idx) },
+                        onLeaveOpen: { model.setSurfaceStretchEnd(stretchId: stretch.localId, endIndex: nil) },
+                        onBack: model.closeSurfaceEndPicker
+                    )
+                }
             case .help:
                 HelpScreen(onBack: model.closeHelp, onOpenLink: onOpenLink)
             case .ride:
