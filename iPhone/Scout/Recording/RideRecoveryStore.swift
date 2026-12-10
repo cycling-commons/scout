@@ -80,7 +80,7 @@ enum RideRecoveryStore {
             dangerDetails: intArray(root["dangerDetails"], fallbackCount: 6),
             closureDetails: intArray(root["closureDetails"]),
             surfaceDetails: intArray(root["surfaceDetails"]),
-            sceneryDetails: intArray(root["sceneryDetails"], fallbackCount: 7),
+            sceneryDetails: intArray(root["sceneryDetails"], fallbackCount: 8),
             resupplyDetails: intArray(root["resupplyDetails"], fallbackCount: 4),
             lastTapType: intVal(root["lastTapType"]),
             lastTapDetail: intVal(root["lastTapDetail"]),

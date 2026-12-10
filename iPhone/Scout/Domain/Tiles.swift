@@ -71,6 +71,7 @@ enum Tiles {
         Tile(code: Scenery.culture, label: "CULTURE", rgb: 0xE67E22),
         Tile(code: Scenery.view, label: "VIEW", rgb: 0x1E7FC0),
         Tile(code: Scenery.arch, label: "ARCHITECT", rgb: 0xB58900),
+        Tile(code: Scenery.road, label: "NICE ROAD", rgb: 0x16A085),
         Tile(code: Scenery.unknown, label: "UNKNOWN", rgb: 0x777777),
         Tile(code: PoiType.uiBack, label: "BACK", rgb: 0x444444),
     ]

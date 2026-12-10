@@ -11,7 +11,7 @@ data class TagTalliesSnapshot(
     val dangerDetails: IntArray = IntArray(6),
     val closureDetails: IntArray,
     val surfaceDetails: IntArray,
-    val sceneryDetails: IntArray = IntArray(7),
+    val sceneryDetails: IntArray = IntArray(8),
     val resupplyDetails: IntArray = IntArray(4),
     val lastTapType: Int,
     val lastTapDetail: Int,
@@ -62,8 +62,8 @@ class TagTallies {
     private val closureDetails = IntArray(6) // index = Duration 1..5
     /** Surface detail buckets (ASPHALT..END). Codes collide with poi_type. */
     private val surfaceDetails = IntArray(10) // index = Surface 1..9
-    /** Scenery kind buckets (NATURE..UNKNOWN). Codes collide with poi_type. */
-    private val sceneryDetails = IntArray(7) // index = Scenery 1..6
+    /** Scenery kind buckets (NATURE..ROAD). Codes collide with poi_type. */
+    private val sceneryDetails = IntArray(8) // index = Scenery 1..7
     /** Resupply kind buckets (WATER..MECHANICAL). Codes collide with poi_type. */
     private val resupplyDetails = IntArray(4) // index = Resupply 1..3
 
@@ -91,7 +91,7 @@ class TagTallies {
         if (detail in Surface.ASPHALT..Surface.END) surfaceDetails[detail] else 0
 
     fun sceneryDetailCount(detail: Int): Int =
-        if (detail in Scenery.NATURE..Scenery.UNKNOWN) sceneryDetails[detail] else 0
+        if (detail in Scenery.NATURE..Scenery.ROAD) sceneryDetails[detail] else 0
 
     fun resupplyDetailCount(detail: Int): Int =
         if (detail in Resupply.WATER..Resupply.MECHANICAL) resupplyDetails[detail] else 0
@@ -140,7 +140,7 @@ class TagTallies {
                 }
             } else if (lastTapType == PoiType.SCENERY) {
                 val d = lastTapDetail
-                if (d in Scenery.NATURE..Scenery.UNKNOWN) {
+                if (d in Scenery.NATURE..Scenery.ROAD) {
                     sceneryDetails[d] = (sceneryDetails[d] - 1).coerceAtLeast(0)
                 }
             } else if (lastTapType == PoiType.RESUPPLY) {
@@ -161,7 +161,7 @@ class TagTallies {
                     dangerDetails[detail]++
                 type == PoiType.CLOSURE && detail in Duration.TODAY..Duration.UNKNOWN ->
                     closureDetails[detail]++
-                type == PoiType.SCENERY && detail in Scenery.NATURE..Scenery.UNKNOWN ->
+                type == PoiType.SCENERY && detail in Scenery.NATURE..Scenery.ROAD ->
                     sceneryDetails[detail]++
                 type == PoiType.RESUPPLY && detail in Resupply.WATER..Resupply.MECHANICAL ->
                     resupplyDetails[detail]++

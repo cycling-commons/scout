@@ -237,6 +237,7 @@ Surface is a **segment channel**, not a point channel (see §7).
 | 4 | VIEW |
 | 5 | ARCHITECT (architecture) |
 | 6 | UNKNOWN |
+| 7 | NICE ROAD (Garmin: ROAD — scenic / nice road to ride) |
 
 ### 5.6 Resupply kind (`poi_type == 9`) → `poi_detail`
 
@@ -333,7 +334,7 @@ no header (tiles name themselves).
 
 ### 6.6 Scenery picker
 
-`NATURE · HISTORY · CULTURE · VIEW · ARCHITECT · UNKNOWN · BACK`
+`NATURE · HISTORY · CULTURE · VIEW · ARCHITECT · NICE ROAD · UNKNOWN · BACK` (Garmin: `ROAD`)
 
 ### 6.7 Resupply picker
 

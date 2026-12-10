@@ -44,7 +44,7 @@ class RideRecoveryStoreTest {
                     dangerDetails = IntArray(6),
                     closureDetails = IntArray(6),
                     surfaceDetails = IntArray(10),
-                    sceneryDetails = IntArray(7),
+                    sceneryDetails = IntArray(8),
                     resupplyDetails = IntArray(4),
                     lastTapType = 0,
                     lastTapDetail = 0,

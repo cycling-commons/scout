@@ -24,7 +24,7 @@ final class TagTallies {
     private var dangerDetails = Array(repeating: 0, count: 6) // Danger 1..5
     private var closureDetails = Array(repeating: 0, count: 6) // Duration 1..5
     private var surfaceDetails = Array(repeating: 0, count: 10) // Surface 1..9
-    private var sceneryDetails = Array(repeating: 0, count: 7) // Scenery 1..6
+    private var sceneryDetails = Array(repeating: 0, count: 8) // Scenery 1..7
     private var resupplyDetails = Array(repeating: 0, count: 4) // Resupply 1..3
 
     private(set) var lastTapType: Int = PoiType.none
@@ -47,7 +47,7 @@ final class TagTallies {
     }
 
     func sceneryDetailCount(_ detail: Int) -> Int {
-        (Scenery.nature...Scenery.unknown).contains(detail) ? sceneryDetails[detail] : 0
+        (Scenery.nature...Scenery.road).contains(detail) ? sceneryDetails[detail] : 0
     }
 
     func resupplyDetailCount(_ detail: Int) -> Int {
@@ -99,7 +99,7 @@ final class TagTallies {
                 }
             } else if lastTapType == PoiType.scenery {
                 let d = lastTapDetail
-                if (Scenery.nature...Scenery.unknown).contains(d) {
+                if (Scenery.nature...Scenery.road).contains(d) {
                     sceneryDetails[d] = max(sceneryDetails[d] - 1, 0)
                 }
             } else if lastTapType == PoiType.resupply {
@@ -119,7 +119,7 @@ final class TagTallies {
                 dangerDetails[detail] += 1
             } else if type == PoiType.closure, (Duration.today...Duration.unknown).contains(detail) {
                 closureDetails[detail] += 1
-            } else if type == PoiType.scenery, (Scenery.nature...Scenery.unknown).contains(detail) {
+            } else if type == PoiType.scenery, (Scenery.nature...Scenery.road).contains(detail) {
                 sceneryDetails[detail] += 1
             } else if type == PoiType.resupply, (Resupply.water...Resupply.mechanical).contains(detail) {
                 resupplyDetails[detail] += 1

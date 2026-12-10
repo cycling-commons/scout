@@ -41,7 +41,7 @@ Every UI labels that tile **NOTICE** — see [SPEC §5.1](SPEC.md#51-poi_type-ap
     ★ second page (UI prompt → choices):
       NOTICE   →  NOTICE?       POTHOLES · CROSSING · CORNER · OTHER · BACK
       CLOSURE  →  CLOSED FOR?   TODAY · DAYS · WEEKS · MONTHS · UNKNOWN · BACK
-      SCENERY  →  SCENERY?      NATURE · HISTORY · CULTURE · VIEW · ARCHITECT · UNKNOWN · BACK
+      SCENERY  →  SCENERY?      NATURE · HISTORY · CULTURE · VIEW · ARCHITECT · NICE ROAD · UNKNOWN · BACK
       RESUPPLY →  WHAT KIND?    WATER · FOOD · REPAIR · BACK
       SURFACE  →  (no header)   ASPHALT · CONCRETE · PAVING · SETT · COBBLES · GRAVEL · DIRT · SAND · END · BACK
 
@@ -72,7 +72,7 @@ may overlap numerically.
 - `poi_type == 5` (CLOSURE) — duration: 1=TODAY · 2=DAYS · 3=WEEKS · 4=MONTHS ·
   5=UNKNOWN.
 - `poi_type == 2` (SCENERY) — kind: 1=NATURE · 2=HISTORY · 3=CULTURE · 4=VIEW ·
-  5=ARCHITECT · 6=UNKNOWN. 0 = legacy bare tap or unspecified.
+  5=ARCHITECT · 6=UNKNOWN · 7=NICE ROAD (Garmin: ROAD). 0 = legacy bare tap or unspecified.
 - `poi_type == 9` (RESUPPLY) — kind: 1=WATER · 2=FOOD · 3=MECHANICAL (UI **REPAIR**).
   0 = legacy / unspecified. **Legacy rides** may use `poi_type` 3 / 7 / 8 with
   detail 0 — parsers and the viewer map those to RESUPPLY + the same kinds.

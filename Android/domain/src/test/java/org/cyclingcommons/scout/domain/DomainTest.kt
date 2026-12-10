@@ -95,9 +95,11 @@ class TagTalliesTest {
         t.countTap(PoiType.SCENERY, Scenery.VIEW, 1000)
         t.countTap(PoiType.SCENERY, Scenery.VIEW, 1000 + gap)
         t.countTap(PoiType.SCENERY, Scenery.NATURE, 1000 + gap * 2)
+        t.countTap(PoiType.SCENERY, Scenery.ROAD, 1000 + gap * 3)
         assertEquals(2, t.sceneryDetailCount(Scenery.VIEW))
         assertEquals(1, t.sceneryDetailCount(Scenery.NATURE))
-        assertEquals(3, t.tileCount(PoiType.SCENERY))
+        assertEquals(1, t.sceneryDetailCount(Scenery.ROAD))
+        assertEquals(4, t.tileCount(PoiType.SCENERY))
     }
 
     @Test

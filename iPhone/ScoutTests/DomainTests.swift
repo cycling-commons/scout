@@ -80,9 +80,11 @@ final class TagTalliesTests: XCTestCase {
         t.countTap(type: PoiType.scenery, detail: Scenery.view, nowMs: 1000)
         t.countTap(type: PoiType.scenery, detail: Scenery.view, nowMs: 1000 + gap)
         t.countTap(type: PoiType.scenery, detail: Scenery.nature, nowMs: 1000 + gap * 2)
+        t.countTap(type: PoiType.scenery, detail: Scenery.road, nowMs: 1000 + gap * 3)
         XCTAssertEqual(2, t.sceneryDetailCount(Scenery.view))
         XCTAssertEqual(1, t.sceneryDetailCount(Scenery.nature))
-        XCTAssertEqual(3, t.tileCount(PoiType.scenery))
+        XCTAssertEqual(1, t.sceneryDetailCount(Scenery.road))
+        XCTAssertEqual(4, t.tileCount(PoiType.scenery))
     }
 
     func testSurfaceDetailTalliesIncludeEnd() {

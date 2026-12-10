@@ -71,7 +71,8 @@ enum {
     SCEN_CULTURE = 3,
     SCEN_VIEW    = 4,
     SCEN_ARCH    = 5,   // architecture
-    SCEN_UNKNOWN = 6
+    SCEN_UNKNOWN = 6,
+    SCEN_ROAD    = 7    // scenic / nice road to ride
 }
 
 // Hazard kind, written into "poi_detail" when poi_type == POI_DANGER. Shares the
@@ -256,8 +257,9 @@ class ScoutView extends WatchUi.DataField {
         [SCEN_CULTURE, "CULTURE", 0xE67E22],
         [SCEN_VIEW,    "VIEW",    0x1E7FC0],
         [SCEN_ARCH,    "ARCHITECT", 0xB58900],
-        [SCEN_UNKNOWN, "UNKNOWN", 0x777777],
-        [UI_BACK,      "BACK",    0x444444]
+        [SCEN_ROAD,    "ROAD",      0x16A085],
+        [SCEN_UNKNOWN, "UNKNOWN",   0x777777],
+        [UI_BACK,      "BACK",      0x444444]
     ];
 
     hidden var _noticeButtons as Array<Array> = [

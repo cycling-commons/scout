@@ -61,6 +61,7 @@ object Scenery {
     const val VIEW = 4
     const val ARCH = 5
     const val UNKNOWN = 6
+    const val ROAD = 7
 }
 
 /** Resupply kind when poi_type == RESUPPLY */

@@ -116,7 +116,7 @@ class RideRecoveryStore(context: Context) {
                         if (root.has("sceneryDetails")) {
                             root.getJSONArray("sceneryDetails").toIntArray()
                         } else {
-                            IntArray(7)
+                            IntArray(8)
                         },
                     resupplyDetails =
                         if (root.has("resupplyDetails")) {

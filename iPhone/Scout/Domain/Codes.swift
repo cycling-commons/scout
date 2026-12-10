@@ -62,6 +62,7 @@ enum Scenery {
     static let view = 4
     static let arch = 5
     static let unknown = 6
+    static let road = 7
 }
 
 /// Resupply kind when poi_type == RESUPPLY

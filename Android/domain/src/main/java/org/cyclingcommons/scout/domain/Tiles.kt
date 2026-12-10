@@ -70,6 +70,7 @@ object Tiles {
         Tile(Scenery.CULTURE, "CULTURE", 0xE67E22),
         Tile(Scenery.VIEW, "VIEW", 0x1E7FC0),
         Tile(Scenery.ARCH, "ARCHITECT", 0xB58900),
+        Tile(Scenery.ROAD, "NICE ROAD", 0x16A085),
         Tile(Scenery.UNKNOWN, "UNKNOWN", 0x777777),
         Tile(PoiType.UI_BACK, "BACK", 0x444444),
     )
