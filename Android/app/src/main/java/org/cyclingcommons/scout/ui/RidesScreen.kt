@@ -160,13 +160,7 @@ fun RidesScreen(
                                 RideRow(
                                     ride = ride,
                                     sentRecord = sentRecords[CcSentStore.rideKey(ride.file.name)],
-                                    onShare = {
-                                        if (atlasReviewUrl != null && atlasName != null) {
-                                            sharing = ride
-                                        } else {
-                                            onShareRide(ride, RideShareTarget.FILE)
-                                        }
-                                    },
+                                    onShare = null,
                                     onOpenSent = { url -> onOpenLink(url) },
                                     onDelete = { onDeleteRide(ride) },
                                     onOpenPhotos = { onOpenRidePhotos(ride) },
@@ -255,7 +249,7 @@ fun RidesScreen(
 private fun RideRow(
     ride: RideFile,
     sentRecord: SentInboxRecord?,
-    onShare: () -> Unit,
+    onShare: (() -> Unit)?,
     onOpenSent: (String) -> Unit,
     onDelete: () -> Unit,
     onOpenPhotos: () -> Unit,
@@ -309,22 +303,15 @@ private fun RideRow(
                     maxLines = 1,
                 )
             }
-            if (sentRecord != null && sentRecord.webUrl.isNotBlank()) {
-                Text(
-                    text = stringResource(R.string.cc_sent_badge),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = ScoutColors.Recording,
-                    maxLines = 1,
-                    modifier = Modifier.clickable { onOpenSent(sentRecord.webUrl) },
+        }
+        if (onShare != null) {
+            IconButton(onClick = onShare) {
+                Icon(
+                    imageVector = Icons.Filled.Share,
+                    contentDescription = stringResource(R.string.settings_share),
+                    tint = ScoutColors.TextSecondary,
                 )
             }
-        }
-        IconButton(onClick = onShare) {
-            Icon(
-                imageVector = Icons.Filled.Share,
-                contentDescription = stringResource(R.string.settings_share),
-                tint = ScoutColors.TextSecondary,
-            )
         }
         IconButton(onClick = onDelete) {
             Icon(

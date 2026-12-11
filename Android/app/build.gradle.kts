@@ -188,8 +188,8 @@ android {
         applicationId = "org.cyclingcommons.scout"
         minSdk = 26
         targetSdk = 37
-        versionCode = 21
-        versionName = "1.4.14"
+        versionCode = 25
+        versionName = "1.4.18"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

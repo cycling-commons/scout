@@ -63,6 +63,7 @@ fun RidePhotosScreen(
     atlasName: String?,
     atlasReviewUrl: String?,
     onSharePhoto: (RidePhoto, RideShareTarget) -> Unit,
+    onShareRide: (RideShareTarget) -> Unit,
     onDeleteAllSentStandalonePhotos: () -> Unit,
     onOpenLink: (String) -> Unit,
     onEditPhoto: (photoId: String, title: String, note: String) -> Unit,
@@ -71,6 +72,7 @@ fun RidePhotosScreen(
 ) {
     var editing by remember { mutableStateOf<RidePhoto?>(null) }
     var sharing by remember { mutableStateOf<RidePhoto?>(null) }
+    var sharingRide by remember { mutableStateOf(false) }
     var confirmDeleteAllSent by remember { mutableStateOf(false) }
 
     fun sentRecordFor(photo: RidePhoto): SentInboxRecord? {
@@ -137,12 +139,16 @@ fun RidePhotosScreen(
                                 PhotoRow(
                                     photo = photo,
                                     sentRecord = null,
-                                    onShare = {
-                                        if (atlasReviewUrl != null && atlasName != null) {
-                                            sharing = photo
-                                        } else {
-                                            onSharePhoto(photo, RideShareTarget.FILE)
+                                    onShare = if (isStandalone) {
+                                        {
+                                            if (atlasReviewUrl != null && atlasName != null) {
+                                                sharing = photo
+                                            } else {
+                                                onSharePhoto(photo, RideShareTarget.FILE)
+                                            }
                                         }
+                                    } else {
+                                        null
                                     },
                                     onOpenSent = onOpenLink,
                                     onEdit = { editing = photo },
@@ -164,15 +170,9 @@ fun RidePhotosScreen(
                                 PhotoRow(
                                     photo = photo,
                                     sentRecord = sentRecordFor(photo),
-                                    onShare = {
-                                        if (atlasReviewUrl != null && atlasName != null) {
-                                            sharing = photo
-                                        } else {
-                                            onSharePhoto(photo, RideShareTarget.FILE)
-                                        }
-                                    },
+                                    onShare = null,
                                     onOpenSent = onOpenLink,
-                                    onEdit = { editing = photo },
+                                    onEdit = null,
                                     onDelete = { onDeletePhoto(photo.id) },
                                 )
                             }
@@ -187,6 +187,22 @@ fun RidePhotosScreen(
                         }
                     }
                 }
+            }
+            val rideAlreadySent = !isStandalone && rideFileName != null &&
+                sentRecords.containsKey(CcSentStore.rideKey(rideFileName))
+            if (!isStandalone && !rideAlreadySent) {
+                ScoutButton(
+                    label = stringResource(R.string.share_ride_title),
+                    onClick = {
+                        if (atlasReviewUrl != null && atlasName != null) {
+                            sharingRide = true
+                        } else {
+                            onShareRide(RideShareTarget.FILE)
+                        }
+                    },
+                    primary = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
     }
@@ -213,6 +229,20 @@ fun RidePhotosScreen(
                 onSharePhoto(photoToShare, RideShareTarget.FILE)
             },
             onDismiss = { sharing = null },
+        )
+    }
+    if (sharingRide && atlasName != null) {
+        ShareRideDialog(
+            atlasName = atlasName,
+            onAtlas = {
+                sharingRide = false
+                onShareRide(RideShareTarget.ATLAS)
+            },
+            onFile = {
+                sharingRide = false
+                onShareRide(RideShareTarget.FILE)
+            },
+            onDismiss = { sharingRide = false },
         )
     }
     if (confirmDeleteAllSent) {
@@ -262,9 +292,9 @@ fun RidePhotosScreen(
 private fun PhotoRow(
     photo: RidePhoto,
     sentRecord: SentInboxRecord?,
-    onShare: () -> Unit,
+    onShare: (() -> Unit)?,
     onOpenSent: (String) -> Unit,
-    onEdit: () -> Unit,
+    onEdit: (() -> Unit)?,
     onDelete: () -> Unit,
 ) {
     val whenLabel = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
@@ -327,29 +357,25 @@ private fun PhotoRow(
                 style = MaterialTheme.typography.bodySmall,
                 color = ScoutColors.TextSecondary,
             )
-            if (sentRecord != null && sentRecord.webUrl.isNotBlank()) {
-                Text(
-                    text = stringResource(R.string.cc_sent_badge),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = ScoutColors.Recording,
-                    modifier = Modifier.clickable { onOpenSent(sentRecord.webUrl) },
-                )
-            }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onShare) {
-                Icon(
-                    imageVector = Icons.Filled.Share,
-                    contentDescription = stringResource(R.string.settings_share),
-                    tint = ScoutColors.TextSecondary,
-                )
+            if (onShare != null) {
+                IconButton(onClick = onShare) {
+                    Icon(
+                        imageVector = Icons.Filled.Share,
+                        contentDescription = stringResource(R.string.settings_share),
+                        tint = ScoutColors.TextSecondary,
+                    )
+                }
             }
-            IconButton(onClick = onEdit) {
-                Icon(
-                    imageVector = Icons.Filled.Edit,
-                    contentDescription = stringResource(R.string.settings_ride_photo_edit),
-                    tint = ScoutColors.TextSecondary,
-                )
+            if (onEdit != null) {
+                IconButton(onClick = onEdit) {
+                    Icon(
+                        imageVector = Icons.Filled.Edit,
+                        contentDescription = stringResource(R.string.settings_ride_photo_edit),
+                        tint = ScoutColors.TextSecondary,
+                    )
+                }
             }
             IconButton(onClick = onDelete) {
                 Icon(

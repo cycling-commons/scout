@@ -173,6 +173,9 @@ class MainActivity : ComponentActivity() {
                                 onSharePhoto = { photo, target ->
                                     rideVm.sharePhoto(photo, target) { share(it) }
                                 },
+                                onShareRide = { target ->
+                                    rideVm.shareViewingRide(target) { share(it) }
+                                },
                                 onDeleteAllSentStandalonePhotos = rideVm::deleteAllSentStandalonePhotos,
                                 onOpenLink = ::openLink,
                                 onEditPhoto = rideVm::updateViewingPhotoMeta,

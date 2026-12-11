@@ -897,6 +897,19 @@ class RideViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun shareViewingRide(target: RideShareTarget, onReady: (Intent?) -> Unit) {
+        val fit = viewingRideFile ?: run {
+            onReady(null)
+            return
+        }
+        if (target == RideShareTarget.ATLAS) {
+            openSendRideToCc(fit, returnScreen = Screen.RIDE_PHOTOS)
+            onReady(null)
+        } else {
+            shareRideFile(fit, target, onReady)
+        }
+    }
+
     fun shareStandalonePhotos(target: RideShareTarget, onReady: (Intent?) -> Unit) {
         if (target == RideShareTarget.ATLAS) {
             openSendStandalonePhotosToCc(returnScreen = Screen.RIDES)
