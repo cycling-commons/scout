@@ -30,13 +30,13 @@ enum RideShare {
         return PackedRide(fileURL: fitFile, mime: "application/octet-stream")
     }
 
-    static func packedStandalonePhotos() throws -> PackedRide? {
-        let photos = RidePhotoStore.listStandalone()
-        guard !photos.isEmpty else { return nil }
+    static func packedStandalonePhotos(photos: [RidePhoto]? = nil) throws -> PackedRide? {
+        let list = photos ?? RidePhotoStore.listStandalone()
+        guard !list.isEmpty else { return nil }
         let zip = FileManager.default.temporaryDirectory
             .appendingPathComponent("shares", isDirectory: true)
             .appendingPathComponent("scout-photos-\(stamp()).zip")
-        return PackedRide(fileURL: try RideZipPackager.packPhotos(photos, destZip: zip), mime: "application/zip")
+        return PackedRide(fileURL: try RideZipPackager.packPhotos(list, destZip: zip), mime: "application/zip")
     }
 
     static func packedSinglePhoto(_ photo: RidePhoto) throws -> PackedRide {

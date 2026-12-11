@@ -91,6 +91,8 @@ private struct RootView: View {
             case .ridePhotos:
                 RidePhotosScreen(
                     rideName: model.ui.viewingRideName ?? "",
+                    rideFileName: model.ui.viewingRideFileName,
+                    isStandalone: model.ui.viewingStandalonePhotos,
                     photos: model.ui.viewingPhotos,
                     atlasName: model.ui.atlasName,
                     sentRecords: model.ui.sentRecords,
@@ -101,12 +103,21 @@ private struct RootView: View {
                     onDeletePhoto: { photoId in
                         model.deleteViewingPhoto(photoId: photoId)
                     },
+                    onDeleteAllSentStandalonePhotos: model.deleteAllSentStandalonePhotos,
                     onSendPhotoToAtlas: { photo in
                         model.openSendSinglePhotoToCc(photo, returnTo: .ridePhotos)
                     },
                     onExportPhoto: { photo in
                         Task {
                             if let packed = await model.sharePhoto(photo, target: .file) {
+                                onSharePacked(packed, .file)
+                            }
+                        }
+                    },
+                    onSendRideToAtlas: model.openSendViewingRideToCc,
+                    onExportRide: {
+                        Task {
+                            if let packed = await model.shareViewingRide(.file) {
                                 onSharePacked(packed, .file)
                             }
                         }

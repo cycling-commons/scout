@@ -174,4 +174,21 @@ final class ScoutCcTests: XCTestCase {
         XCTAssertNoThrow(try CcDiscoveryClient.requireAllowedUrl("http://localhost:8080"))
         XCTAssertThrowsError(try CcDiscoveryClient.requireAllowedUrl("http://example.com"))
     }
+
+    func testSentStoreKeysAreDistinctAcrossRideStandaloneAndRidePhoto() {
+        let store = CcSentStore(fileURL: tmp.appendingPathComponent("cc_sent.json"))
+        let rec = SentInboxRecord(sentAtMs: 1_750_000_000_000, draftsSent: 1, photosSent: 1, webUrl: "https://cyclingcommons.org/scout/inbox")
+        let rideKey = CcSentStore.rideKey("2026-12-10.fit")
+        let standaloneKey = CcSentStore.photoKey("p_001")
+        let ridePhotoKey = CcSentStore.ridePhotoKey("2026-12-10.fit", "p_001")
+
+        XCTAssertNotEqual(standaloneKey, ridePhotoKey)
+        XCTAssertNotEqual(rideKey, ridePhotoKey)
+
+        store.record(ridePhotoKey, entry: rec)
+        XCTAssertNotNil(store.get(ridePhotoKey))
+        XCTAssertNil(store.get(standaloneKey))
+        store.remove(ridePhotoKey)
+        XCTAssertNil(store.get(ridePhotoKey))
+    }
 }

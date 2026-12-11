@@ -2,6 +2,9 @@
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
+#if canImport(Photos)
+import Photos
+#endif
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -244,6 +247,29 @@ enum RideImagePrep {
         }
     }
     #endif
+
+    /// Saves a copy of the exact JPEG bytes (preserving EXIF GPS, direction, and DateTimeOriginal)
+    /// to the iPhone Photos library using add-only permission. Best-effort: returns `false` if
+    /// permission is denied or the save fails, without failing Scout's own save.
+    @discardableResult
+    static func saveJpegToGallery(_ jpegBytes: Data) async -> Bool {
+        #if canImport(Photos)
+        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard status == .authorized || status == .limited else { return false }
+        return await withCheckedContinuation { continuation in
+            PHPhotoLibrary.shared().performChanges({
+                let request = PHAssetCreationRequest.forAsset()
+                let options = PHAssetResourceCreationOptions()
+                options.uniformTypeIdentifier = UTType.jpeg.identifier
+                request.addResource(with: .photo, data: jpegBytes, options: options)
+            }) { success, _ in
+                continuation.resume(returning: success)
+            }
+        }
+        #else
+        return false
+        #endif
+    }
 
     static func sampleSize(width: Int, height: Int, maxEdge: Int) -> Int {
         var sample = 1

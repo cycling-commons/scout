@@ -26,6 +26,7 @@ final class CcSentStore: @unchecked Sendable {
 
     static func rideKey(_ fitFileName: String) -> String { "ride:\(fitFileName)" }
     static func photoKey(_ photoId: String) -> String { "photo:\(photoId)" }
+    static func ridePhotoKey(_ fitFileName: String, _ photoId: String) -> String { "ridephoto:\(fitFileName):\(photoId)" }
 
     func get(_ key: String) -> SentInboxRecord? {
         loadAll()[key]

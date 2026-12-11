@@ -37,6 +37,14 @@ final class AppPrefs {
         set { defaults.set(newValue, forKey: "keep_screen_on") }
     }
 
+    var savePhotosToGallery: Bool {
+        get {
+            if defaults.object(forKey: "save_photos_to_gallery") == nil { return true }
+            return defaults.bool(forKey: "save_photos_to_gallery")
+        }
+        set { defaults.set(newValue, forKey: "save_photos_to_gallery") }
+    }
+
     var themeMode: ThemeMode {
         get {
             defaults.string(forKey: "theme_mode").flatMap(ThemeMode.init(rawValue:)) ?? .system

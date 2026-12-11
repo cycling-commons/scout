@@ -90,6 +90,15 @@ struct SettingsScreen: View {
                                 set: model.setKeepScreenOn
                             )
                         )
+                        Divider().overlay(colors.outline)
+                        ScoutToggleRow(
+                            label: L10n.settingsSavePhotosToGallery,
+                            hint: L10n.settingsSavePhotosToGalleryHint,
+                            checked: Binding(
+                                get: { ui.savePhotosToGallery },
+                                set: model.setSavePhotosToGallery
+                            )
+                        )
                     }
 
                     ScoutSection(

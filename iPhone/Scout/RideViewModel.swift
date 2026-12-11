@@ -131,15 +131,27 @@ final class RideViewModel: ObservableObject {
         } else {
             screen = .ride
         }
-        let standaloneCount = RidePhotoStore.countStandalone()
+        let sent = ccSent.loadAll()
+        let rides = RideFiles.list()
+        let standalone = Self.countStandaloneStatus(sent: sent)
         ui = RideUiModel(
             screen: screen,
             recovery: recoveryPrompt,
-            standalonePhotoCount: standaloneCount,
+            savePhotosToGallery: appPrefs.savePhotosToGallery,
+            rides: rides,
+            standalonePhotoCount: standalone.total,
+            unsentStandalonePhotoCount: standalone.unsent,
+            sentStandalonePhotoCount: standalone.sent,
+            hasUnsentToShare: Self.computeHasUnsentToShare(
+                rides: rides,
+                unsentStandaloneCount: standalone.unsent,
+                lastFitPath: nil,
+                sent: sent
+            ),
             atlasName: instance?.instanceName,
             atlasReviewUrl: instance?.reviewUrl,
             atlasInboxUrl: instance?.inboxUrl,
-            sentRecords: ccSent.loadAll()
+            sentRecords: sent
         )
         radar.onStatusChanged = { [weak self] in
             Task { @MainActor in self?.wake() }
@@ -233,9 +245,20 @@ final class RideViewModel: ObservableObject {
         ui.radar = radar.status
         ui.imperial = appPrefs.imperial
         ui.keepScreenOn = appPrefs.keepScreenOn
+        ui.savePhotosToGallery = appPrefs.savePhotosToGallery
         ui.themeMode = appPrefs.themeMode
-        ui.standalonePhotoCount = RidePhotoStore.countStandalone()
-        ui.sentRecords = ccSent.loadAll()
+        let sent = ccSent.loadAll()
+        let standalone = Self.countStandaloneStatus(sent: sent)
+        ui.standalonePhotoCount = standalone.total
+        ui.unsentStandalonePhotoCount = standalone.unsent
+        ui.sentStandalonePhotoCount = standalone.sent
+        ui.sentRecords = sent
+        ui.hasUnsentToShare = Self.computeHasUnsentToShare(
+            rides: ui.rides,
+            unsentStandaloneCount: standalone.unsent,
+            lastFitPath: ui.lastFitPath,
+            sent: sent
+        )
     }
 
     func requestLocationPermission() {
@@ -297,6 +320,11 @@ final class RideViewModel: ObservableObject {
     func setKeepScreenOn(_ value: Bool) {
         appPrefs.keepScreenOn = value
         ui.keepScreenOn = value
+    }
+
+    func setSavePhotosToGallery(_ value: Bool) {
+        appPrefs.savePhotosToGallery = value
+        ui.savePhotosToGallery = value
     }
 
     func setThemeMode(_ value: ThemeMode) {
@@ -638,6 +666,9 @@ final class RideViewModel: ObservableObject {
                         bearingDeg: draft.bearingDeg
                     )
                 }
+                if draft.fromCamera && appPrefs.savePhotosToGallery {
+                    await RideImagePrep.saveJpegToGallery(jpeg)
+                }
                 if attachToRide, let session {
                     saved = try RidePhotoStore.addPreparedJpeg(
                         fitFile: session.outFile,
@@ -670,7 +701,7 @@ final class RideViewModel: ObservableObject {
             if attachToRide, let session {
                 ui.ridePhotoCount = RidePhotoStore.count(session.outFile)
             }
-            ui.standalonePhotoCount = RidePhotoStore.countStandalone()
+            refreshSentAndStandaloneCounts()
             if saved == nil {
                 ui.userMessage = L10n.ridePhotoFailed
             } else {
@@ -692,6 +723,7 @@ final class RideViewModel: ObservableObject {
         viewingRideFitURL = ride.fileURL
         ui.viewingStandalonePhotos = false
         ui.viewingRideName = ride.name
+        ui.viewingRideFileName = ride.fileURL.lastPathComponent
         ui.viewingPhotos = RidePhotoStore.list(ride.fileURL)
         ui.sentRecords = ccSent.loadAll()
         ui.screen = .ridePhotos
@@ -701,6 +733,7 @@ final class RideViewModel: ObservableObject {
         viewingRideFitURL = nil
         ui.viewingStandalonePhotos = true
         ui.viewingRideName = L10n.settingsStandalonePhotosTitle
+        ui.viewingRideFileName = nil
         ui.viewingPhotos = RidePhotoStore.listStandalone()
         ui.sentRecords = ccSent.loadAll()
         ui.screen = .ridePhotos
@@ -711,6 +744,7 @@ final class RideViewModel: ObservableObject {
         ui.viewingStandalonePhotos = false
         ui.viewingPhotos = []
         ui.viewingRideName = nil
+        ui.viewingRideFileName = nil
         ui.screen = .rides
         loadRides()
     }
@@ -735,19 +769,41 @@ final class RideViewModel: ObservableObject {
         let deleted: Bool
         if ui.viewingStandalonePhotos {
             deleted = RidePhotoStore.deleteStandalonePhoto(photoId: photoId)
+            if deleted {
+                ccSent.remove(CcSentStore.photoKey(photoId))
+            }
             ui.viewingPhotos = RidePhotoStore.listStandalone()
-            ui.standalonePhotoCount = ui.viewingPhotos.count
         } else if let fit = viewingRideFitURL {
             deleted = RidePhotoStore.deletePhoto(fitFile: fit, photoId: photoId)
+            if deleted {
+                ccSent.remove(CcSentStore.ridePhotoKey(fit.lastPathComponent, photoId))
+            }
             ui.viewingPhotos = RidePhotoStore.list(fit)
         } else {
             deleted = false
         }
         if deleted {
-            ccSent.remove(CcSentStore.photoKey(photoId))
-            ui.sentRecords = ccSent.loadAll()
+            refreshSentAndStandaloneCounts()
+            loadRides()
             ui.userMessage = L10n.ridePhotoDeleted
         }
+    }
+
+    func deleteAllSentStandalonePhotos() {
+        let sent = ccSent.loadAll()
+        let all = RidePhotoStore.listStandalone()
+        for photo in all {
+            let key = CcSentStore.photoKey(photo.id)
+            if sent[key] != nil {
+                _ = RidePhotoStore.deleteStandalonePhoto(photoId: photo.id)
+                ccSent.remove(key)
+            }
+        }
+        if ui.viewingStandalonePhotos {
+            ui.viewingPhotos = RidePhotoStore.listStandalone()
+        }
+        refreshSentAndStandaloneCounts()
+        loadRides()
     }
 
     func shareLastFit(_ target: RideShareTarget) async -> PackedRide? {
@@ -759,10 +815,23 @@ final class RideViewModel: ObservableObject {
         await shareRideFile(ride.fileURL, target: target)
     }
 
+    func openSendViewingRideToCc() {
+        guard let fit = viewingRideFitURL else { return }
+        openSendRideToCc(RideFiles.toRideFile(fit), returnTo: .ridePhotos)
+    }
+
+    func shareViewingRide(_ target: RideShareTarget) async -> PackedRide? {
+        guard let fit = viewingRideFitURL else { return nil }
+        return await shareRideFile(fit, target: target)
+    }
+
     func shareStandalonePhotos(_ target: RideShareTarget) async -> PackedRide? {
         do {
+            let sent = ccSent.loadAll()
             let packed = try await Task.detached {
-                try RideShare.packedStandalonePhotos()
+                let unsent = RidePhotoStore.listStandalone()
+                    .filter { sent[CcSentStore.photoKey($0.id)] == nil }
+                return try RideShare.packedStandalonePhotos(photos: unsent)
             }.value
             guard let packed else {
                 ui.userMessage = L10n.photoShareFailed
@@ -795,8 +864,12 @@ final class RideViewModel: ObservableObject {
 
     func deleteRide(_ ride: RideFile) {
         let path = ride.fileURL.path
+        let fitName = ride.fileURL.lastPathComponent
+        for p in RidePhotoStore.list(ride.fileURL) {
+            ccSent.remove(CcSentStore.ridePhotoKey(fitName, p.id))
+        }
+        ccSent.remove(CcSentStore.rideKey(fitName))
         _ = RideFiles.delete(ride)
-        ccSent.remove(CcSentStore.rideKey(ride.fileURL.lastPathComponent))
         if ui.lastFitPath == path { ui.lastFitPath = nil }
         loadRides()
     }
@@ -870,9 +943,11 @@ final class RideViewModel: ObservableObject {
     }
 
     func openSendStandalonePhotosToCc(returnTo: Screen = .rides) {
+        let sent = ccSent.loadAll()
         let photos = RidePhotoStore.listStandalone()
+            .filter { sent[CcSentStore.photoKey($0.id)] == nil }
         sendReturnScreen = returnTo
-        let sentKey = "standalone:\(photos.map(\.id).joined(separator: ","))"
+        let sentKey = "standalone_photos"
         let extracted = RideDraftExtractor.extractStandalonePhotos(photos)
         ui.sendSession = SendSessionState(
             title: L10n.settingsStandalonePhotosTitle,
@@ -891,13 +966,15 @@ final class RideViewModel: ObservableObject {
 
     func openSendSinglePhotoToCc(_ photo: RidePhoto, returnTo: Screen = .ridePhotos) {
         sendReturnScreen = returnTo
-        let sentKey = CcSentStore.photoKey(photo.id)
+        let fitURL = ui.viewingStandalonePhotos ? nil : viewingRideFitURL
+        let sentKey = fitURL.map { CcSentStore.ridePhotoKey($0.lastPathComponent, photo.id) }
+            ?? CcSentStore.photoKey(photo.id)
         let existing = ccSent.get(sentKey)
         let extracted = RideDraftExtractor.extractStandalonePhotos([photo])
         let displayTitle = photo.title.isEmpty ? photo.fileName : photo.title
         ui.sendSession = SendSessionState(
             title: displayTitle,
-            source: .singlePhoto(photo: photo, parentRideFitURL: viewingRideFitURL),
+            source: .singlePhoto(photo: photo, parentRideFitURL: fitURL),
             sentKey: sentKey,
             extracted: extracted,
             loading: false,
@@ -963,25 +1040,40 @@ final class RideViewModel: ObservableObject {
             guard var s = self.ui.sendSession else { return }
             s.sending = false
             s.result = result
-            if result.error == nil {
+            if result.error == nil && result.draftsSent > 0 {
+                let now = self.nowMs()
+                let webUrl = result.firstWebUrl ?? instance.inboxUrl
                 let record = SentInboxRecord(
-                    sentAtMs: self.nowMs(),
+                    sentAtMs: now,
                     draftsSent: result.draftsSent,
                     photosSent: result.photosSent,
-                    webUrl: result.firstWebUrl ?? instance.inboxUrl
+                    webUrl: webUrl
+                )
+                let photoRecord = SentInboxRecord(
+                    sentAtMs: now,
+                    draftsSent: 1,
+                    photosSent: 1,
+                    webUrl: webUrl
                 )
                 switch s.source {
-                case .ride:
+                case .ride(let fitURL):
                     self.ccSent.record(s.sentKey, entry: record)
-                case .standalonePhotos(let photos):
-                    for p in photos where p.lat != nil && p.lon != nil {
-                        self.ccSent.record(CcSentStore.photoKey(p.id), entry: record)
+                    for d in drafts {
+                        for p in d.photos {
+                            self.ccSent.record(CcSentStore.ridePhotoKey(fitURL.lastPathComponent, p.id), entry: photoRecord)
+                        }
                     }
-                case .singlePhoto(let photo, _):
-                    self.ccSent.record(CcSentStore.photoKey(photo.id), entry: record)
+                case .standalonePhotos:
+                    for d in drafts {
+                        for p in d.photos {
+                            self.ccSent.record(CcSentStore.photoKey(p.id), entry: photoRecord)
+                        }
+                    }
+                case .singlePhoto:
+                    self.ccSent.record(s.sentKey, entry: record)
                 }
                 s.existingSent = record
-                self.ui.sentRecords = self.ccSent.loadAll()
+                self.refreshSentAndStandaloneCounts()
             }
             self.ui.sendSession = s
         }
@@ -1021,10 +1113,60 @@ final class RideViewModel: ObservableObject {
     private func loadRides() {
         Task {
             let rides = await Task.detached { RideFiles.list() }.value
+            let sent = ccSent.loadAll()
+            let standalone = Self.countStandaloneStatus(sent: sent)
             ui.rides = rides
-            ui.standalonePhotoCount = RidePhotoStore.countStandalone()
-            ui.sentRecords = ccSent.loadAll()
+            ui.standalonePhotoCount = standalone.total
+            ui.unsentStandalonePhotoCount = standalone.unsent
+            ui.sentStandalonePhotoCount = standalone.sent
+            ui.sentRecords = sent
+            ui.hasUnsentToShare = Self.computeHasUnsentToShare(
+                rides: rides,
+                unsentStandaloneCount: standalone.unsent,
+                lastFitPath: ui.lastFitPath,
+                sent: sent
+            )
         }
+    }
+
+    private func refreshSentAndStandaloneCounts() {
+        let sent = ccSent.loadAll()
+        let standalone = Self.countStandaloneStatus(sent: sent)
+        ui.sentRecords = sent
+        ui.standalonePhotoCount = standalone.total
+        ui.unsentStandalonePhotoCount = standalone.unsent
+        ui.sentStandalonePhotoCount = standalone.sent
+        ui.hasUnsentToShare = Self.computeHasUnsentToShare(
+            rides: ui.rides,
+            unsentStandaloneCount: standalone.unsent,
+            lastFitPath: ui.lastFitPath,
+            sent: sent
+        )
+    }
+
+    private static func countStandaloneStatus(
+        sent: [String: SentInboxRecord]
+    ) -> (total: Int, unsent: Int, sent: Int) {
+        let all = RidePhotoStore.listStandalone()
+        let sentCount = all.filter { sent[CcSentStore.photoKey($0.id)] != nil }.count
+        return (all.count, all.count - sentCount, sentCount)
+    }
+
+    private static func computeHasUnsentToShare(
+        rides: [RideFile],
+        unsentStandaloneCount: Int,
+        lastFitPath: String?,
+        sent: [String: SentInboxRecord]
+    ) -> Bool {
+        if unsentStandaloneCount > 0 { return true }
+        if rides.contains(where: { sent[CcSentStore.rideKey($0.fileURL.lastPathComponent)] == nil }) {
+            return true
+        }
+        if let lastFitPath {
+            let name = URL(fileURLWithPath: lastFitPath).lastPathComponent
+            if sent[CcSentStore.rideKey(name)] == nil { return true }
+        }
+        return false
     }
 
     private func writeSample(_ nowMs: Int64) {
@@ -1147,6 +1289,7 @@ struct RideUiModel: Equatable {
     var radar: RadarStatus = RadarStatus()
     var imperial: Bool = false
     var keepScreenOn: Bool = false
+    var savePhotosToGallery: Bool = true
     var themeMode: ThemeMode = .system
     var rides: [RideFile] = []
     var userMessage: String? = nil
@@ -1155,9 +1298,13 @@ struct RideUiModel: Equatable {
     var photoDraft: PhotoDraft? = nil
     var viewingPhotos: [RidePhoto] = []
     var viewingRideName: String? = nil
+    var viewingRideFileName: String? = nil
     var viewingStandalonePhotos: Bool = false
     var ridePhotoCount: Int = 0
     var standalonePhotoCount: Int = 0
+    var unsentStandalonePhotoCount: Int = 0
+    var sentStandalonePhotoCount: Int = 0
+    var hasUnsentToShare: Bool = false
     var atlasName: String? = nil
     var atlasReviewUrl: String? = nil
     var atlasInboxUrl: String? = nil

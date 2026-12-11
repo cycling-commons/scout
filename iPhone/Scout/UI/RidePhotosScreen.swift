@@ -4,51 +4,118 @@ import UIKit
 
 struct RidePhotosScreen: View {
     var rideName: String
+    var rideFileName: String?
+    var isStandalone: Bool
     var photos: [RidePhoto]
     var atlasName: String?
     var sentRecords: [String: SentInboxRecord]
     var onBack: () -> Void
     var onEditMeta: (String, String, String) -> Void
     var onDeletePhoto: (String) -> Void
+    var onDeleteAllSentStandalonePhotos: () -> Void
     var onSendPhotoToAtlas: (RidePhoto) -> Void
     var onExportPhoto: (RidePhoto) -> Void
+    var onSendRideToAtlas: () -> Void
+    var onExportRide: () -> Void
     var onOpenLink: (String) -> Void
 
     @State private var editingPhoto: RidePhoto?
     @State private var editTitle = ""
     @State private var editNote = ""
     @State private var sharingPhoto: RidePhoto?
+    @State private var sharingRide = false
+    @State private var confirmDeleteAllSent = false
     @Environment(\.scoutColors) private var colors
 
+    private func sentRecordFor(_ photo: RidePhoto) -> SentInboxRecord? {
+        if isStandalone { return sentRecords[CcSentStore.photoKey(photo.id)] }
+        if let rideFileName {
+            return sentRecords[CcSentStore.ridePhotoKey(rideFileName, photo.id)]
+                ?? sentRecords[CcSentStore.rideKey(rideFileName)]
+        }
+        return sentRecords[CcSentStore.photoKey(photo.id)]
+    }
+
     var body: some View {
-        ScoutPage(title: rideName.isEmpty ? L10n.settingsRidePhotosTitle : rideName, titleColor: colors.brand, onBack: onBack) {
+        let unsentPhotos = photos.filter { sentRecordFor($0) == nil }
+        let sentPhotos = photos.filter { sentRecordFor($0) != nil }
+        let rideAlreadySent = !isStandalone
+            && rideFileName.map { sentRecords[CcSentStore.rideKey($0)] != nil } ?? false
+        let pageTitle = isStandalone ? L10n.settingsStandalonePhotosTitle : L10n.settingsRidePhotosTitle
+        let subtitle = isStandalone ? L10n.settingsStandaloneSubtitle : rideName
+
+        ScoutPage(title: pageTitle, titleColor: colors.brand, onBack: onBack) {
             ScrollView {
                 VStack(alignment: .leading, spacing: ScoutSpacing.lg) {
+                    if !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(ScoutType.body)
+                            .foregroundStyle(colors.textSecondary)
+                    }
                     if photos.isEmpty {
                         Text(L10n.settingsRidePhotosEmpty)
                             .font(ScoutType.body)
                             .foregroundStyle(colors.textSecondary)
                     } else {
-                        ForEach(photos) { photo in
-                            let sent = sentRecords[CcSentStore.photoKey(photo.id)]
-                            PhotoRowCard(
-                                photo: photo,
-                                sentRecord: sent,
-                                onOpenInbox: { if let url = sent?.webUrl { onOpenLink(url) } },
-                                onShare: {
-                                    if atlasName != nil {
-                                        sharingPhoto = photo
-                                    } else {
-                                        onExportPhoto(photo)
+                        if !unsentPhotos.isEmpty {
+                            ScoutSection(title: L10n.ridesSectionToSend, titleColor: colors.brand) {
+                                VStack(alignment: .leading, spacing: ScoutSpacing.md) {
+                                    ForEach(Array(unsentPhotos.enumerated()), id: \.element.id) { idx, photo in
+                                        if idx > 0 {
+                                            Divider().overlay(colors.outline)
+                                        }
+                                        PhotoRowCard(
+                                            photo: photo,
+                                            onShare: isStandalone ? {
+                                                if atlasName != nil {
+                                                    sharingPhoto = photo
+                                                } else {
+                                                    onExportPhoto(photo)
+                                                }
+                                            } : nil,
+                                            onEdit: {
+                                                editTitle = photo.title
+                                                editNote = photo.note
+                                                editingPhoto = photo
+                                            },
+                                            onDelete: { onDeletePhoto(photo.id) }
+                                        )
                                     }
-                                },
-                                onEdit: {
-                                    editTitle = photo.title
-                                    editNote = photo.note
-                                    editingPhoto = photo
-                                },
-                                onDelete: { onDeletePhoto(photo.id) }
-                            )
+                                }
+                            }
+                        }
+
+                        if !sentPhotos.isEmpty {
+                            ScoutSection(title: L10n.ridesSectionSent, titleColor: colors.recording) {
+                                VStack(alignment: .leading, spacing: ScoutSpacing.md) {
+                                    ForEach(Array(sentPhotos.enumerated()), id: \.element.id) { idx, photo in
+                                        if idx > 0 {
+                                            Divider().overlay(colors.outline)
+                                        }
+                                        PhotoRowCard(
+                                            photo: photo,
+                                            onShare: nil,
+                                            onEdit: nil,
+                                            onDelete: { onDeletePhoto(photo.id) }
+                                        )
+                                    }
+                                    if isStandalone {
+                                        Divider().overlay(colors.outline)
+                                        ScoutButton(label: L10n.ridesDeleteAllSent) {
+                                            confirmDeleteAllSent = true
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if !isStandalone && !rideAlreadySent {
+                        ScoutButton(label: L10n.shareRideTitle, primary: true) {
+                            if atlasName != nil {
+                                sharingRide = true
+                            } else {
+                                onExportRide()
+                            }
                         }
                     }
                 }
@@ -88,15 +155,38 @@ struct RidePhotosScreen: View {
                 Text(String(format: L10n.sharePhotosHint, name))
             }
         }
+        .alert(L10n.shareRideTitle, isPresented: $sharingRide) {
+            if let name = atlasName {
+                Button(String(format: L10n.shareDirectAtlas, name)) {
+                    sharingRide = false
+                    onSendRideToAtlas()
+                }
+                Button(L10n.shareOtherApps) {
+                    sharingRide = false
+                    onExportRide()
+                }
+            }
+            Button(L10n.rideActionCancel, role: .cancel) { sharingRide = false }
+        } message: {
+            if let name = atlasName {
+                Text(String(format: L10n.shareRideHint, name))
+            }
+        }
+        .alert(L10n.ridesDeleteAllSentConfirmTitle, isPresented: $confirmDeleteAllSent) {
+            Button(L10n.rideActionCancel, role: .cancel) {}
+            Button(L10n.settingsDelete, role: .destructive) {
+                onDeleteAllSentStandalonePhotos()
+            }
+        } message: {
+            Text(L10n.ridesDeleteAllSentConfirmMessage)
+        }
     }
 }
 
 private struct PhotoRowCard: View {
     var photo: RidePhoto
-    var sentRecord: SentInboxRecord?
-    var onOpenInbox: () -> Void
-    var onShare: () -> Void
-    var onEdit: () -> Void
+    var onShare: (() -> Void)?
+    var onEdit: (() -> Void)?
     var onDelete: () -> Void
     @Environment(\.scoutColors) private var colors
 
@@ -114,68 +204,61 @@ private struct PhotoRowCard: View {
     }
 
     var body: some View {
-        ScoutCard {
-            VStack(alignment: .leading, spacing: ScoutSpacing.sm) {
-                HStack(alignment: .top, spacing: ScoutSpacing.md) {
-                    if let img = UIImage(contentsOfFile: photo.fileURL.path) {
-                        Image(uiImage: img)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: ScoutDimens.photoThumb, height: ScoutDimens.photoThumb)
-                            .clipped()
-                            .clipShape(RoundedRectangle(cornerRadius: ScoutDimens.tileCorner))
-                    }
-                    VStack(alignment: .leading, spacing: ScoutSpacing.xs) {
-                        if !photo.title.isEmpty {
-                            Text(photo.title)
-                                .font(ScoutType.label)
-                                .foregroundStyle(colors.textPrimary)
-                        }
-                        if !photo.note.isEmpty {
-                            Text(photo.note)
-                                .font(ScoutType.body)
-                                .foregroundStyle(colors.textPrimary)
-                        }
-                        if photo.title.isEmpty && photo.note.isEmpty {
-                            Text(L10n.settingsRidePhotoNoCaption)
-                                .font(ScoutType.body)
-                                .foregroundStyle(colors.textSecondary)
-                        }
-                        Text(DateFormatter.localizedString(
-                            from: Date(timeIntervalSince1970: TimeInterval(photo.capturedAtMs) / 1000),
-                            dateStyle: .medium,
-                            timeStyle: .short
-                        ))
-                        .font(ScoutType.bodySmall)
-                        .foregroundStyle(colors.textSecondary)
-                        Text(metaLine)
-                            .font(ScoutType.bodySmall)
-                            .foregroundStyle(photo.lat != nil ? colors.textSecondary : colors.warning)
-                        if sentRecord != nil {
-                            Button(action: onOpenInbox) {
-                                Text(L10n.settingsSentBadge)
-                                    .font(ScoutType.bodySmall)
-                                    .foregroundStyle(colors.recording)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+        VStack(alignment: .leading, spacing: ScoutSpacing.sm) {
+            HStack(alignment: .top, spacing: ScoutSpacing.md) {
+                if let img = UIImage(contentsOfFile: photo.fileURL.path) {
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: ScoutDimens.photoThumb, height: ScoutDimens.photoThumb)
+                        .clipped()
+                        .clipShape(RoundedRectangle(cornerRadius: ScoutDimens.tileCorner))
                 }
+                VStack(alignment: .leading, spacing: ScoutSpacing.xs) {
+                    if !photo.title.isEmpty {
+                        Text(photo.title)
+                            .font(ScoutType.label)
+                            .foregroundStyle(colors.textPrimary)
+                    }
+                    if !photo.note.isEmpty {
+                        Text(photo.note)
+                            .font(ScoutType.body)
+                            .foregroundStyle(colors.textPrimary)
+                    }
+                    if photo.title.isEmpty && photo.note.isEmpty {
+                        Text(L10n.settingsRidePhotoNoCaption)
+                            .font(ScoutType.body)
+                            .foregroundStyle(colors.textSecondary)
+                    }
+                    Text(DateFormatter.localizedString(
+                        from: Date(timeIntervalSince1970: TimeInterval(photo.capturedAtMs) / 1000),
+                        dateStyle: .medium,
+                        timeStyle: .short
+                    ))
+                    .font(ScoutType.bodySmall)
+                    .foregroundStyle(colors.textSecondary)
+                    Text(metaLine)
+                        .font(ScoutType.bodySmall)
+                        .foregroundStyle(photo.lat != nil ? colors.textSecondary : colors.warning)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
 
-                Divider().overlay(colors.outline)
-                HStack(spacing: ScoutSpacing.lg) {
+            HStack(spacing: ScoutSpacing.lg) {
+                if let onShare {
                     Button(L10n.settingsShare, action: onShare)
                         .font(ScoutType.label)
                         .foregroundStyle(colors.brand)
+                }
+                if let onEdit {
                     Button(L10n.settingsEdit, action: onEdit)
                         .font(ScoutType.label)
                         .foregroundStyle(colors.textPrimary)
-                    Spacer()
-                    Button(L10n.settingsDelete, action: onDelete)
-                        .font(ScoutType.label)
-                        .foregroundStyle(colors.brand)
                 }
+                Spacer()
+                Button(L10n.settingsDelete, action: onDelete)
+                    .font(ScoutType.label)
+                    .foregroundStyle(colors.brand)
             }
         }
     }

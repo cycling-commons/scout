@@ -3,6 +3,14 @@
 Semantic versioning; `MARKETING_VERSION` in `Scout.xcodeproj` is the source of
 truth. Tag releases **`iphone/vX.Y.Z`** (see root [README](../README.md#release-tags)).
 
+## 1.4.18 — 2026-12-10
+
+- Feature parity with Android `v1.4.18`:
+  - **To send / Sent split**: **Rides & photos** and **Ride photos / Standalone photos** now group items into **To send** and **Sent** sections, hiding Share and Edit buttons on already-sent rides and photos and removing the green *"Sent to inbox"* link from sent rows.
+  - **Delete all sent**: bulk delete sent standalone photos from **Rides & photos** or **Standalone photos** (with confirmation; copies in the iPhone Photos library stay untouched).
+  - **Ride-level sharing**: ride photos share together with their ride via a single **Share ride** button rather than individually; the Share icon in the top bar highlights only while unsent rides or photos remain.
+  - **Save taken photos to gallery**: optional setting (on by default) saves a copy of camera photos taken in Scout directly to the iPhone Photos library (`PHPhotoLibrary` add-only, preserving EXIF GPS, compass bearing, and `DateTimeOriginal`).
+
 ## 1.4.13 — 2026-12-10
 
 - **Scenery → NICE ROAD** (FIT `poi_detail = 7`): renamed phone tile label from `ROAD`

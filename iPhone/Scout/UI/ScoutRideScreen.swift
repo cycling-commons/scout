@@ -169,11 +169,10 @@ struct ScoutRideScreen: View {
                     dotColor: scout.timer == .running ? colors.recording : colors.brand
                 )
                 if scout.timer != .running {
-                    let hasItems = ui.lastFitPath != nil || ui.standalonePhotoCount > 0
                     IconBtn(
                         system: "square.and.arrow.up",
                         label: L10n.rideActionShare,
-                        tint: hasItems ? colors.brand : nil,
+                        tint: ui.hasUnsentToShare ? colors.brand : nil,
                         action: model.openRides
                     )
                 }
@@ -206,7 +205,7 @@ struct ScoutRideScreen: View {
                 .lineLimit(1)
                 .padding(.horizontal, ScoutSpacing.xs)
                 .onTapGesture {
-                    if scout.timer == .idle, (ui.lastFitPath != nil || ui.standalonePhotoCount > 0) {
+                    if scout.timer == .idle, ui.hasUnsentToShare {
                         model.openRides()
                     }
                 }
@@ -219,10 +218,13 @@ struct ScoutRideScreen: View {
         if let fix = ui.fixLabel { return fix }
         if ui.scout.timer != .idle { return L10n.rideWaitingForFix }
         if let path = ui.lastFitPath {
-            return String(format: L10n.rideLastFile, RideFiles.displayName(URL(fileURLWithPath: path)))
+            let fileURL = URL(fileURLWithPath: path)
+            if ui.sentRecords[CcSentStore.rideKey(fileURL.lastPathComponent)] == nil {
+                return String(format: L10n.rideLastFile, RideFiles.displayName(fileURL))
+            }
         }
-        if ui.standalonePhotoCount > 0 {
-            return L10n.standalonePhotoStatus(ui.standalonePhotoCount)
+        if ui.unsentStandalonePhotoCount > 0 {
+            return L10n.standalonePhotoStatus(ui.unsentStandalonePhotoCount)
         }
         return L10n.rideWaitingForFix
     }

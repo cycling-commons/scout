@@ -17,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.4.13</string>
+	<string>1.4.18</string>
 	<key>CFBundleVersion</key>
-	<string>20</string>
+	<string>25</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -67,6 +67,8 @@
 	<string>Scout connects to a paired bike radar only while you are recording, to log overtaking traffic. Tagging works without it.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Scout uses the camera only when you tap Take photo (during a ride or standalone). Picking an existing picture does not need this.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Scout saves a copy of photos you take inside the app to your Photos library when Save taken photos to gallery is enabled in Settings.</string>
 	<key>UIRequiresFullScreen</key>
 	<true/>
 </dict>
