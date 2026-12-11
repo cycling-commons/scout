@@ -3,16 +3,18 @@
 Semantic versioning; this file is the source of truth for the version string
 entered in the Connect IQ store at upload time.
 
-## Unreleased
+## 1.3.0 — 2026-12-10
 - **Scenery → ROAD** (FIT `poi_detail = 7`): new append-only scenery option for
   roads that are simply nice to ride, filling the 2×4 scenery picker grid.
-- Data-field settings to show/hide each main-grid tile. Remaining tiles fill the
-  page so a small Edge can drop unused categories for larger tap targets.
-
-## 1.3.0 — 2026-08-08
 - **Resupply FIT encoding** unified: writes `poi_type` 9 (RESUPPLY) with
   `poi_detail` WATER / FOOD / REPAIR — same pattern as SCENERY and CLOSURE.
   Legacy types 3 / 7 / 8 still parse.
+- Data-field settings to show/hide each main-grid tile. Remaining tiles fill the
+  page so a small Edge can drop unused categories for larger tap targets.
+- Taller active-surface recording strip for easier **END** tapping (radar strip
+  stays off in store builds per Connect IQ rules; radar logging runs in the
+  background).
+- Dedicated Edge 830 launcher icon (`resources-edge830`).
 
 ## 1.2.0 — 2026-08-08
 - **Open-surface strip** while a stretch is active: banner `rec. surface tap to END`;

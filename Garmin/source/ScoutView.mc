@@ -138,7 +138,8 @@ class ScoutView extends WatchUi.DataField {
     // car has already gone by (not a live approaching warning). Radar is always
     // polled and written to FIT; this only controls whether the strip is drawn.
     // Default false; set true for a personal sideload if you want the readout.
-    hidden const SHOW_RADAR_STRIP = true;
+    // NOT allowed by Garmin
+    hidden const SHOW_RADAR_STRIP = false;
 
     hidden const FLASH_MS = 1500;       // confirmation flash duration
     hidden const PICK_MS  = 12000;      // sub-page gives up (no pick) after this

@@ -63,15 +63,21 @@ They are independent of the account, and live in very different places:
   screen content and letterbox to square rather than stretching.
 - **Capture**: run the app in the CIQ Simulator (VS Code: F5 → *Run App*, pick a
   device), then **File → Save Screenshot**.
-- **Shot list**: see [store/store-listing.md](../store/store-listing.md); save the
-  files to `store/screenshots/`.
+- **Storage**: keep store copy and screenshots in the git-ignored `Garmin/store/`
+  directory locally (so brand/listing assets stay out of the public repo).
 
 ## Release steps
 
-1. Bump the version + changelog entry.
-2. Build the store package (all products, release):
-   `monkeyc -e -r -f monkey.jungle -o bin/Scout.iq -y <key>`
-3. Upload `bin/Scout.iq` at [apps.garmin.com](https://apps.garmin.com) from the
-   right account; paste the listing copy from
-   [store/store-listing.md](../store/store-listing.md); add the screenshots from
-   `store/screenshots/` (see above).
+1. Verify `SHOW_RADAR_STRIP = false` in [source/ScoutView.mc](../source/ScoutView.mc)
+   (Connect IQ Store builds must not display the radar readout strip; radar
+   logging stays background-only).
+2. Add the new version section to [CHANGELOG.md](../CHANGELOG.md).
+3. Export the signed release package for all supported products:
+   - **VS Code**: Command Palette → **Monkey C: Export Project** (save to
+     `bin/Scout.iq`; uses your configured Connect IQ developer key).
+   - **CLI**: `monkeyc -e -r -f monkey.jungle -o bin/Scout.iq -y <key>`
+4. Upload `bin/Scout.iq` at [apps.garmin.com](https://apps.garmin.com/developer/dashboard)
+   from the owning account, enter the matching version string (`X.Y.Z`) and
+   **What's New** notes (plus any updated listing copy/screenshots from your
+   local `Garmin/store/` folder).
+5. Commit the changelog/release prep and tag the commit `garmin/vX.Y.Z`.
